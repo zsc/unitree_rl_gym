@@ -1,0 +1,550 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <base href="./">
+    <title>Unitree RL Gym 项目总览</title>
+    <link rel="stylesheet" href="assets/style.css">
+    <link rel="stylesheet" href="assets/highlight.css">
+    <script src="assets/script.js" defer></script>
+    <script id="MathJax-script" async src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
+    <script>
+        window.MathJax = {
+            tex: {
+                inlineMath: [['$', '$']],
+                displayMath: [['$$', '$$']],
+                processEscapes: false,
+                packages: {'[+]': ['noerrors', 'ams']}
+            },
+            options: {
+                ignoreHtmlClass: 'tex2jax_ignore',
+                processHtmlClass: 'tex2jax_process'
+            },
+            loader: {
+                load: ['[tex]/noerrors', '[tex]/ams']
+            }
+        };
+    </script>
+</head>
+<body>
+    <div class="container">
+        <nav id="sidebar" class="sidebar">
+            <div class="sidebar-header">
+                <h3>目录</h3>
+                <button id="sidebar-toggle" class="sidebar-toggle">
+                    <span></span>
+                    <span></span>
+                    <span></span>
+                </button>
+            </div>
+            <div class="sidebar-search">
+                <input type="text" id="sidebar-search-input" placeholder="搜索..." autocomplete="off">
+            </div>
+            <div id="tree-container">
+                <ul class="nav-list"><li class="active"><a href="00_overview.html">Unitree RL Gym 项目总览</a></li><li class=""><a href="01_legged_robot.html">LeggedRobot 类详细分析</a></li><li class=""><a href="02_train.html">Train.py 训练脚本详细分析</a></li><li class=""><a href="03_legged_robot_config.html">LeggedRobotCfg 配置系统详细分析</a></li><li class=""><a href="04_deploy_real.html">Deploy_real.py 实物部署脚本详细分析</a></li><li class=""><a href="05_task_registry.html">TaskRegistry 任务注册器详细分析</a></li><li class=""><a href="legged_robot.html">LeggedRobot 类详细分析文档</a></li></ul>
+            </div>
+        </nav>
+        
+        <main class="content">
+            <article>
+                <h1 id="unitree-rl-gym">Unitree RL Gym 项目总览</h1>
+<h2 id="_1">项目概述</h2>
+<p>Unitree RL Gym 是一个基于深度强化学习的四足/人形机器人运动控制框架，支持从仿真训练到实物部署的完整流程。项目支持 Unitree 的 Go2、G1、H1、H1_2 等多种机器人平台。</p>
+<h2 id="_2">核心概念总结</h2>
+<h3 id="1">1. 名词（关键数据结构）</h3>
+<p>| 名词 | 说明 | 位置 |</p>
+<table>
+<thead>
+<tr>
+<th>名词</th>
+<th>说明</th>
+<th>位置</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>LeggedRobot</strong></td>
+<td>基础环境类，所有机器人环境的父类</td>
+<td><code>legged_gym/envs/base/legged_robot.py</code></td>
+</tr>
+<tr>
+<td><strong>LeggedRobotCfg</strong></td>
+<td>环境配置基类</td>
+<td><code>legged_gym/envs/base/legged_robot_config.py</code></td>
+</tr>
+<tr>
+<td><strong>TaskRegistry</strong></td>
+<td>任务注册器，管理所有环境</td>
+<td><code>legged_gym/utils/task_registry.py</code></td>
+</tr>
+<tr>
+<td><strong>obs_buf</strong></td>
+<td>观测缓冲区 [num_envs, num_obs]</td>
+<td>环境状态</td>
+</tr>
+<tr>
+<td><strong>rew_buf</strong></td>
+<td>奖励缓冲区 [num_envs]</td>
+<td>奖励值</td>
+</tr>
+<tr>
+<td><strong>actions</strong></td>
+<td>动作张量 [num_envs, num_actions]</td>
+<td>神经网络输出</td>
+</tr>
+<tr>
+<td><strong>torques</strong></td>
+<td>力矩张量 [num_envs, num_dof]</td>
+<td>关节控制</td>
+</tr>
+<tr>
+<td><strong>commands</strong></td>
+<td>速度命令 [vx, vy, wz]</td>
+<td>目标速度</td>
+</tr>
+</tbody>
+</table>
+<h3 id="2">2. 动词（主要操作）</h3>
+<p>| 动词 | 功能 | 调用链 |</p>
+<table>
+<thead>
+<tr>
+<th>动词</th>
+<th>功能</th>
+<th>调用链</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>train</strong></td>
+<td>训练策略</td>
+<td><code>train.py</code> → <code>make_env()</code> → <code>learn()</code></td>
+</tr>
+<tr>
+<td><strong>step</strong></td>
+<td>环境步进</td>
+<td><code>env.step()</code> → <code>compute_torques()</code> → <code>simulate()</code></td>
+</tr>
+<tr>
+<td><strong>reset</strong></td>
+<td>重置环境</td>
+<td><code>reset_idx()</code> → 重置状态 → 重采样命令</td>
+</tr>
+<tr>
+<td><strong>compute_reward</strong></td>
+<td>计算奖励</td>
+<td>遍历奖励函数 → 加权求和</td>
+</tr>
+<tr>
+<td><strong>compute_observations</strong></td>
+<td>构建观测</td>
+<td>收集状态 → 拼接向量</td>
+</tr>
+<tr>
+<td><strong>deploy</strong></td>
+<td>部署到实物</td>
+<td>加载模型 → 实时控制循环</td>
+</tr>
+</tbody>
+</table>
+<h3 id="3">3. 引擎（核心组件）</h3>
+<p>| 引擎 | 作用 | 技术栈 |</p>
+<table>
+<thead>
+<tr>
+<th>引擎</th>
+<th>作用</th>
+<th>技术栈</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>Isaac Gym</strong></td>
+<td>GPU并行物理仿真</td>
+<td>NVIDIA PhysX + CUDA</td>
+</tr>
+<tr>
+<td><strong>PPO算法</strong></td>
+<td>策略优化</td>
+<td>RSL-RL库实现</td>
+</tr>
+<tr>
+<td><strong>Unitree SDK2</strong></td>
+<td>硬件通信</td>
+<td>DDS协议</td>
+</tr>
+<tr>
+<td><strong>Mujoco</strong></td>
+<td>Sim2Sim验证</td>
+<td>替代仿真器</td>
+</tr>
+<tr>
+<td><strong>TorchScript</strong></td>
+<td>模型部署</td>
+<td>JIT编译优化</td>
+</tr>
+</tbody>
+</table>
+<h3 id="4">4. 点火钥匙（入口点）</h3>
+<p>| 入口 | 命令 | 功能 |</p>
+<table>
+<thead>
+<tr>
+<th>入口</th>
+<th>命令</th>
+<th>功能</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>训练</strong></td>
+<td><code>python train.py --task=g1</code></td>
+<td>启动强化学习训练</td>
+</tr>
+<tr>
+<td><strong>测试</strong></td>
+<td><code>python play.py --task=g1</code></td>
+<td>可视化测试策略</td>
+</tr>
+<tr>
+<td><strong>Sim2Sim</strong></td>
+<td><code>python deploy_mujoco.py g1.yaml</code></td>
+<td>Mujoco验证</td>
+</tr>
+<tr>
+<td><strong>Sim2Real</strong></td>
+<td><code>python deploy_real.py eth0 g1.yaml</code></td>
+<td>实物部署</td>
+</tr>
+</tbody>
+</table>
+<h2 id="_3">主要模块和调用关系</h2>
+<h3 id="_4">系统架构图</h3>
+<div class="codehilite"><pre><span></span><code>Unitree RL Gym 系统架构
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+                        用户接口层
+    ┌──────────┬──────────┬──────────┬──────────┐
+    │ train.py │ play.py  │ deploy_  │ deploy_  │
+    │          │          │ mujoco   │ real     │
+    └────┬─────┴────┬─────┴────┬─────┴────┬─────┘
+         │          │          │          │
+         └──────────┼──────────┼──────────┘
+                    │          │
+                    ▼          │
+              ┌─────────────┐  │
+              │TaskRegistry │  │ 任务管理层
+              └─────┬───────┘  │
+                    │          │
+    ┌───────────────┼──────────┼──────────────┐
+    │               ▼          │              │
+    │         ┌──────────┐    │              │
+    │         │LeggedRobot│    │  环境层      │
+    │         └─────┬────┘    │              │
+    │               │          │              │
+    │   ┌───────┬───┴───┬─────┼──────┐       │
+    │   ▼       ▼       ▼     ▼      ▼       │
+    │ G1Robot H1Robot H1_2  Go2Robot  ...    │
+    └─────────────────────────────────────────┘
+                    │
+    ┌───────────────┼──────────────────────────┐
+    │               ▼                          │
+    │         ┌──────────┐                    │
+    │         │Isaac Gym │     仿真层         │
+    │         │  (GPU)   │                    │
+    │         └──────────┘                    │
+    └──────────────────────────────────────────┘
+                    │
+    ┌───────────────┼──────────────────────────┐
+    │               ▼                          │
+    │         ┌──────────┐                    │
+    │         │   PPO    │     算法层         │
+    │         │Algorithm │                    │
+    │         └──────────┘                    │
+    └──────────────────────────────────────────┘
+</code></pre></div>
+
+<h3 id="_5">数据流图</h3>
+<div class="codehilite"><pre><span></span><code>训练数据流
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+环境观测 → 神经网络 → 动作 → 环境
+   ↑                            ↓
+   └──── 奖励 ←─── 物理仿真 ←────┘
+
+详细流程:
+
+1. 观测构建: [命令, 重力, 关节状态, 历史] → obs_buf
+2. 策略推理: policy(obs_buf) → actions
+3. 力矩计算: PD控制器(actions) → torques
+4. 物理仿真: Isaac Gym步进 → 新状态
+5. 奖励计算: Σ(奖励函数×权重) → rewards
+6. 经验收集: (obs, actions, rewards) → Buffer
+7. PPO更新: 策略梯度优化 → 改进策略
+</code></pre></div>
+
+<h2 id="10">最重要的10个文件/函数</h2>
+<h3 id="_6">文件列表</h3>
+<p>| 优先级 | 文件 | 功能 | 代码行数 |</p>
+<table>
+<thead>
+<tr>
+<th>优先级</th>
+<th>文件</th>
+<th>功能</th>
+<th>代码行数</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>1</td>
+<td><code>legged_robot.py</code></td>
+<td>核心环境类</td>
+<td>~1200</td>
+</tr>
+<tr>
+<td>2</td>
+<td><code>train.py</code></td>
+<td>训练入口</td>
+<td>~150</td>
+</tr>
+<tr>
+<td>3</td>
+<td><code>legged_robot_config.py</code></td>
+<td>配置框架</td>
+<td>~300</td>
+</tr>
+<tr>
+<td>4</td>
+<td><code>deploy_real.py</code></td>
+<td>实物部署</td>
+<td>~400</td>
+</tr>
+<tr>
+<td>5</td>
+<td><code>task_registry.py</code></td>
+<td>任务管理</td>
+<td>~200</td>
+</tr>
+<tr>
+<td>6</td>
+<td><code>g1_env.py</code></td>
+<td>G1机器人环境</td>
+<td>~150</td>
+</tr>
+<tr>
+<td>7</td>
+<td><code>base_task.py</code></td>
+<td>基础任务类</td>
+<td>~300</td>
+</tr>
+<tr>
+<td>8</td>
+<td><code>play.py</code></td>
+<td>测试脚本</td>
+<td>~100</td>
+</tr>
+<tr>
+<td>9</td>
+<td><code>deploy_mujoco.py</code></td>
+<td>Mujoco部署</td>
+<td>~200</td>
+</tr>
+<tr>
+<td>10</td>
+<td><code>g1_config.py</code></td>
+<td>G1配置</td>
+<td>~100</td>
+</tr>
+</tbody>
+</table>
+<h3 id="_7">核心函数列表</h3>
+<p>| 函数 | 位置 | 功能 |</p>
+<table>
+<thead>
+<tr>
+<th>函数</th>
+<th>位置</th>
+<th>功能</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>LeggedRobot.step()</code></td>
+<td>legged_robot.py:211</td>
+<td>环境主循环</td>
+</tr>
+<tr>
+<td><code>LeggedRobot.compute_reward()</code></td>
+<td>legged_robot.py:454</td>
+<td>奖励计算</td>
+</tr>
+<tr>
+<td><code>LeggedRobot._compute_torques()</code></td>
+<td>legged_robot.py:426</td>
+<td>PD控制器</td>
+</tr>
+<tr>
+<td><code>task_registry.make_env()</code></td>
+<td>task_registry.py:90</td>
+<td>环境工厂</td>
+</tr>
+<tr>
+<td><code>LeggedRobot.compute_observations()</code></td>
+<td>legged_robot.py:364</td>
+<td>观测构建</td>
+</tr>
+<tr>
+<td><code>LeggedRobot.reset_idx()</code></td>
+<td>legged_robot.py:296</td>
+<td>环境重置</td>
+</tr>
+<tr>
+<td><code>Controller.run()</code></td>
+<td>deploy_real.py</td>
+<td>实物控制循环</td>
+</tr>
+<tr>
+<td><code>OnPolicyRunner.learn()</code></td>
+<td>RSL-RL库</td>
+<td>PPO训练</td>
+</tr>
+<tr>
+<td><code>LeggedRobot._prepare_reward_function()</code></td>
+<td>legged_robot.py:1200</td>
+<td>奖励初始化</td>
+</tr>
+<tr>
+<td><code>export_policy_as_jit()</code></td>
+<td>play.py</td>
+<td>模型导出</td>
+</tr>
+</tbody>
+</table>
+<h2 id="_8">工作流程</h2>
+<h3 id="1_1">1. 训练流程</h3>
+<div class="codehilite"><pre><span></span><code><span class="c1"># 基础训练</span>
+python<span class="w"> </span>legged_gym/scripts/train.py<span class="w"> </span>--task<span class="o">=</span>g1<span class="w"> </span>--headless
+
+<span class="c1"># 训练流程:</span>
+
+<span class="m">1</span>.<span class="w"> </span>创建4096个并行环境
+<span class="m">2</span>.<span class="w"> </span>初始化PPO算法
+<span class="m">3</span>.<span class="w"> </span>循环10000次迭代:
+<span class="w">   </span>-<span class="w"> </span>收集24步经验
+<span class="w">   </span>-<span class="w"> </span>计算GAE优势
+<span class="w">   </span>-<span class="w"> </span>PPO更新5轮
+<span class="w">   </span>-<span class="w"> </span>保存模型
+</code></pre></div>
+
+<h3 id="2_1">2. 测试流程</h3>
+<div class="codehilite"><pre><span></span><code><span class="c1"># 可视化测试</span>
+python<span class="w"> </span>legged_gym/scripts/play.py<span class="w"> </span>--task<span class="o">=</span>g1
+
+<span class="c1"># 测试流程:</span>
+
+<span class="m">1</span>.<span class="w"> </span>加载最新模型
+<span class="m">2</span>.<span class="w"> </span>创建100个环境
+<span class="m">3</span>.<span class="w"> </span>实时渲染推理
+<span class="m">4</span>.<span class="w"> </span>导出JIT模型
+</code></pre></div>
+
+<h3 id="3_1">3. 部署流程</h3>
+<div class="codehilite"><pre><span></span><code><span class="c1"># 实物部署</span>
+python<span class="w"> </span>deploy/deploy_real/deploy_real.py<span class="w"> </span>eth0<span class="w"> </span>g1.yaml
+
+<span class="c1"># 部署流程:</span>
+
+<span class="m">1</span>.<span class="w"> </span>加载TorchScript模型
+<span class="m">2</span>.<span class="w"> </span>建立DDS通信
+<span class="m">3</span>.<span class="w"> </span>50Hz控制循环:
+<span class="w">   </span>-<span class="w"> </span>读取传感器
+<span class="w">   </span>-<span class="w"> </span>策略推理
+<span class="w">   </span>-<span class="w"> </span>发送命令
+</code></pre></div>
+
+<h2 id="_9">关键技术特点</h2>
+<h3 id="1_2">1. 大规模并行训练</h3>
+<ul>
+<li>4096个环境同时训练</li>
+<li>GPU加速物理仿真</li>
+<li>批量张量操作</li>
+</ul>
+<h3 id="2_2">2. 模块化设计</h3>
+<ul>
+<li>环境、配置、算法解耦</li>
+<li>易于添加新机器人</li>
+<li>支持配置继承</li>
+</ul>
+<h3 id="3_2">3. 完整部署链</h3>
+<ul>
+<li>仿真→仿真验证</li>
+<li>仿真→实物转换</li>
+<li>实时控制保证</li>
+</ul>
+<h3 id="4_1">4. 奖励工程</h3>
+<ul>
+<li>30+种奖励函数</li>
+<li>动态权重调整</li>
+<li>课程学习支持</li>
+</ul>
+<h3 id="5">5. 安全机制</h3>
+<ul>
+<li>关节限位保护</li>
+<li>力矩限制</li>
+<li>紧急停止</li>
+</ul>
+<h2 id="_10">配置示例</h2>
+<h3 id="_11">关键配置参数</h3>
+<div class="codehilite"><pre><span></span><code><span class="c1"># 环境配置</span>
+<span class="n">num_envs</span> <span class="o">=</span> <span class="mi">4096</span>              <span class="c1"># 并行环境数</span>
+<span class="n">num_observations</span> <span class="o">=</span> <span class="mi">45</span>        <span class="c1"># 观测维度</span>
+<span class="n">num_actions</span> <span class="o">=</span> <span class="mi">12</span>            <span class="c1"># 动作维度</span>
+<span class="n">episode_length_s</span> <span class="o">=</span> <span class="mi">20</span>       <span class="c1"># 回合时长</span>
+
+<span class="c1"># 控制配置</span>
+<span class="n">control_type</span> <span class="o">=</span> <span class="s1">&#39;P&#39;</span>          <span class="c1"># 位置控制</span>
+<span class="n">action_scale</span> <span class="o">=</span> <span class="mf">0.5</span>          <span class="c1"># 动作缩放</span>
+<span class="n">decimation</span> <span class="o">=</span> <span class="mi">4</span>              <span class="c1"># 控制降频</span>
+
+<span class="c1"># 奖励权重</span>
+<span class="n">lin_vel_xy</span> <span class="o">=</span> <span class="mf">2.0</span>           <span class="c1"># 速度跟踪</span>
+<span class="n">orientation</span> <span class="o">=</span> <span class="o">-</span><span class="mf">1.0</span>         <span class="c1"># 姿态惩罚</span>
+<span class="n">torques</span> <span class="o">=</span> <span class="o">-</span><span class="mf">0.0001</span>          <span class="c1"># 力矩惩罚</span>
+<span class="n">termination</span> <span class="o">=</span> <span class="o">-</span><span class="mf">10.0</span>        <span class="c1"># 终止惩罚</span>
+
+<span class="c1"># PPO算法</span>
+<span class="n">learning_rate</span> <span class="o">=</span> <span class="mf">1e-3</span>       <span class="c1"># 学习率</span>
+<span class="n">clip_param</span> <span class="o">=</span> <span class="mf">0.2</span>           <span class="c1"># PPO裁剪</span>
+<span class="n">num_epochs</span> <span class="o">=</span> <span class="mi">5</span>             <span class="c1"># 更新轮数</span>
+<span class="n">gamma</span> <span class="o">=</span> <span class="mf">0.99</span>               <span class="c1"># 折扣因子</span>
+</code></pre></div>
+
+<h2 id="_12">项目特色</h2>
+<ol>
+<li><strong>工业级实现</strong> - 从研究到生产的完整pipeline</li>
+<li><strong>高性能计算</strong> - 充分利用GPU并行能力</li>
+<li><strong>真实部署验证</strong> - 在多种Unitree机器人上成功部署</li>
+<li><strong>易于扩展</strong> - 清晰的架构便于添加新功能</li>
+<li><strong>完善的文档</strong> - 代码注释和配置说明详细</li>
+</ol>
+<h2 id="_13">重写建议</h2>
+<p>基于对项目的深入分析，如果要重写该项目，建议：</p>
+<ol>
+<li><strong>保留核心架构</strong> - TaskRegistry和模块化设计很优秀</li>
+<li><strong>改进配置系统</strong> - 考虑使用YAML或更灵活的配置方式</li>
+<li><strong>增强可视化</strong> - 添加训练曲线、奖励分解等可视化</li>
+<li><strong>优化部署流程</strong> - 简化从训练到部署的步骤</li>
+<li><strong>添加更多文档</strong> - 特别是奖励设计和调参指南</li>
+<li><strong>单元测试</strong> - 添加关键组件的测试</li>
+<li><strong>模块化奖励</strong> - 使奖励函数更容易组合和配置</li>
+</ol>
+<p>这个项目展示了深度强化学习在机器人控制中的最佳实践，是学习和研究四足机器人控制的优秀参考。</p>
+            </article>
+            
+            <nav class="page-nav"><a href="01_legged_robot.html" class="nav-link next">LeggedRobot 类详细分析 →</a></nav>
+        </main>
+    </div>
+</body>
+</html>

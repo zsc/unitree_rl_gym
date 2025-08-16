@@ -1,0 +1,534 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <base href="./">
+    <title>LeggedRobot 类详细分析</title>
+    <link rel="stylesheet" href="assets/style.css">
+    <link rel="stylesheet" href="assets/highlight.css">
+    <script src="assets/script.js" defer></script>
+    <script id="MathJax-script" async src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
+    <script>
+        window.MathJax = {
+            tex: {
+                inlineMath: [['$', '$']],
+                displayMath: [['$$', '$$']],
+                processEscapes: false,
+                packages: {'[+]': ['noerrors', 'ams']}
+            },
+            options: {
+                ignoreHtmlClass: 'tex2jax_ignore',
+                processHtmlClass: 'tex2jax_process'
+            },
+            loader: {
+                load: ['[tex]/noerrors', '[tex]/ams']
+            }
+        };
+    </script>
+</head>
+<body>
+    <div class="container">
+        <nav id="sidebar" class="sidebar">
+            <div class="sidebar-header">
+                <h3>目录</h3>
+                <button id="sidebar-toggle" class="sidebar-toggle">
+                    <span></span>
+                    <span></span>
+                    <span></span>
+                </button>
+            </div>
+            <div class="sidebar-search">
+                <input type="text" id="sidebar-search-input" placeholder="搜索..." autocomplete="off">
+            </div>
+            <div id="tree-container">
+                <ul class="nav-list"><li class=""><a href="00_overview.html">Unitree RL Gym 项目总览</a></li><li class="active"><a href="01_legged_robot.html">LeggedRobot 类详细分析</a></li><li class=""><a href="02_train.html">Train.py 训练脚本详细分析</a></li><li class=""><a href="03_legged_robot_config.html">LeggedRobotCfg 配置系统详细分析</a></li><li class=""><a href="04_deploy_real.html">Deploy_real.py 实物部署脚本详细分析</a></li><li class=""><a href="05_task_registry.html">TaskRegistry 任务注册器详细分析</a></li><li class=""><a href="legged_robot.html">LeggedRobot 类详细分析文档</a></li></ul>
+            </div>
+        </nav>
+        
+        <main class="content">
+            <article>
+                <h1 id="leggedrobot">LeggedRobot 类详细分析</h1>
+<h2 id="1">1. 文件概述</h2>
+<p><strong>文件路径</strong>: <code>legged_gym/envs/base/legged_robot.py</code></p>
+<p><strong>作用</strong>: 这是整个 Unitree RL Gym 项目的核心环境类，实现了腿式机器人的强化学习环境。它继承自 <code>BaseTask</code>，提供了完整的仿真环境接口，包括物理仿真、奖励计算、观测生成等功能。</p>
+<h2 id="2">2. 类结构和继承关系</h2>
+<div class="codehilite"><pre><span></span><code>BaseTask (基础任务类)
+    │
+    └── LeggedRobot (腿式机器人环境)
+            │
+            ├── G1Robot (G1机器人)
+            ├── H1Robot (H1机器人)
+            └── H1_2Robot (H1_2机器人)
+</code></pre></div>
+
+<h2 id="3">3. 核心属性和数据结构</h2>
+<h3 id="31">3.1 状态缓冲区</h3>
+<div class="codehilite"><pre><span></span><code><span class="c1"># 观测和奖励</span>
+<span class="bp">self</span><span class="o">.</span><span class="n">obs_buf</span>          <span class="c1"># 观测缓冲区 [num_envs, num_obs]</span>
+<span class="bp">self</span><span class="o">.</span><span class="n">rew_buf</span>          <span class="c1"># 奖励缓冲区 [num_envs]</span>
+<span class="bp">self</span><span class="o">.</span><span class="n">reset_buf</span>        <span class="c1"># 重置标志 [num_envs]</span>
+<span class="bp">self</span><span class="o">.</span><span class="n">episode_length_buf</span> <span class="c1"># 回合长度 [num_envs]</span>
+
+<span class="c1"># 机器人状态</span>
+<span class="bp">self</span><span class="o">.</span><span class="n">root_states</span>      <span class="c1"># 根状态 [num_envs, 13] (pos, quat, lin_vel, ang_vel)</span>
+<span class="bp">self</span><span class="o">.</span><span class="n">dof_pos</span>          <span class="c1"># 关节位置 [num_envs, num_dof]</span>
+<span class="bp">self</span><span class="o">.</span><span class="n">dof_vel</span>          <span class="c1"># 关节速度 [num_envs, num_dof]</span>
+<span class="bp">self</span><span class="o">.</span><span class="n">base_lin_vel</span>     <span class="c1"># 基座线速度 [num_envs, 3]</span>
+<span class="bp">self</span><span class="o">.</span><span class="n">base_ang_vel</span>     <span class="c1"># 基座角速度 [num_envs, 3]</span>
+<span class="bp">self</span><span class="o">.</span><span class="n">projected_gravity</span> <span class="c1"># 投影重力 [num_envs, 3]</span>
+
+<span class="c1"># 控制相关</span>
+<span class="bp">self</span><span class="o">.</span><span class="n">actions</span>          <span class="c1"># 动作 [num_envs, num_actions]</span>
+<span class="bp">self</span><span class="o">.</span><span class="n">torques</span>          <span class="c1"># 力矩 [num_envs, num_dof]</span>
+<span class="bp">self</span><span class="o">.</span><span class="n">commands</span>         <span class="c1"># 命令 [num_envs, num_commands]</span>
+</code></pre></div>
+
+<h3 id="32">3.2 配置参数</h3>
+<div class="codehilite"><pre><span></span><code><span class="bp">self</span><span class="o">.</span><span class="n">cfg</span>              <span class="c1"># 总配置对象</span>
+<span class="bp">self</span><span class="o">.</span><span class="n">cfg</span><span class="o">.</span><span class="n">env</span>          <span class="c1"># 环境配置</span>
+<span class="bp">self</span><span class="o">.</span><span class="n">cfg</span><span class="o">.</span><span class="n">terrain</span>      <span class="c1"># 地形配置</span>
+<span class="bp">self</span><span class="o">.</span><span class="n">cfg</span><span class="o">.</span><span class="n">commands</span>     <span class="c1"># 命令配置</span>
+<span class="bp">self</span><span class="o">.</span><span class="n">cfg</span><span class="o">.</span><span class="n">control</span>      <span class="c1"># 控制配置</span>
+<span class="bp">self</span><span class="o">.</span><span class="n">cfg</span><span class="o">.</span><span class="n">rewards</span>     <span class="c1"># 奖励配置</span>
+<span class="bp">self</span><span class="o">.</span><span class="n">cfg</span><span class="o">.</span><span class="n">normalization</span> <span class="c1"># 归一化配置</span>
+</code></pre></div>
+
+<h2 id="4">4. 核心方法详解</h2>
+<h3 id="41-__init__">4.1 初始化流程 <code>__init__()</code></h3>
+<div class="codehilite"><pre><span></span><code>初始化流程图
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+__init__(cfg, sim_params, physics_engine, sim_device, headless)
+    │
+    ├─ 1. _parse_cfg(cfg)              # 解析配置
+    │    ├─ 提取环境参数
+    │    ├─ 设置观测/动作维度
+    │    └─ 初始化缓冲区大小
+    │
+    ├─ 2. super().__init__()           # 调用BaseTask初始化
+    │    ├─ 创建Isaac Gym仿真器
+    │    ├─ 创建地面平面
+    │    └─ 设置仿真参数
+    │
+    ├─ 3. _create_envs()               # 创建环境
+    │    ├─ 加载机器人URDF
+    │    ├─ 创建actor实例
+    │    ├─ 设置DOF属性
+    │    └─ 设置刚体属性
+    │
+    ├─ 4. _init_buffers()              # 初始化缓冲区
+    │    ├─ 分配GPU内存
+    │    ├─ 初始化张量
+    │    └─ 设置默认值
+    │
+    ├─ 5. _prepare_reward_function()   # 准备奖励函数
+    │    ├─ 收集奖励方法
+    │    ├─ 检查权重配置
+    │    └─ 构建奖励列表
+    │
+    └─ 6. _init_custom_buffers()       # 自定义缓冲区
+         └─ 子类扩展点
+</code></pre></div>
+
+<h3 id="42-step">4.2 环境步进 <code>step()</code></h3>
+<p>这是环境的核心方法，每次调用执行一个控制周期：</p>
+<div class="codehilite"><pre><span></span><code><span class="k">def</span> <span class="nf">step</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">actions</span><span class="p">):</span>
+<span class="w">    </span><span class="sd">&quot;&quot;&quot;执行环境步进</span>
+
+<span class="sd">    参数:</span>
+<span class="sd">        actions: 神经网络输出的动作 [num_envs, num_actions]</span>
+
+<span class="sd">    返回:</span>
+<span class="sd">        obs_buf: 观测</span>
+<span class="sd">        privileged_obs_buf: 特权观测</span>
+<span class="sd">        rew_buf: 奖励</span>
+<span class="sd">        reset_buf: 重置标志</span>
+<span class="sd">        extras: 额外信息</span>
+<span class="sd">    &quot;&quot;&quot;</span>
+</code></pre></div>
+
+<p><strong>详细流程</strong>:</p>
+<div class="codehilite"><pre><span></span><code>Step 方法执行流程
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+step(actions)
+    │
+    ├─ 1. 动作处理
+    │    ├─ clip_actions()           # 裁剪动作到[-1, 1]
+    │    └─ 保存上一步动作
+    │
+    ├─ 2. 渲染 (可选)
+    │    └─ render()                 # 图形渲染
+    │
+    └─ 3. 控制循环 (decimation次)
+         │
+         ├─ for i in range(decimation):
+         │    │
+         │    ├─ _compute_torques()   # 计算力矩
+         │    ├─ set_dof_actuation()  # 设置执行器
+         │    ├─ simulate()           # 物理仿真
+         │    └─ refresh_tensors()    # 刷新状态
+         │
+         └─ post_physics_step()       # 后处理
+              │
+              ├─ check_termination()  # 检查终止
+              ├─ compute_reward()     # 计算奖励
+              ├─ reset_idx()          # 重置环境
+              └─ compute_observations() # 计算观测
+</code></pre></div>
+
+<h3 id="43-_compute_torques">4.3 力矩计算 <code>_compute_torques()</code></h3>
+<p>实现了三种控制模式的PD控制器：</p>
+<div class="codehilite"><pre><span></span><code><span class="k">def</span> <span class="nf">_compute_torques</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">actions</span><span class="p">):</span>
+<span class="w">    </span><span class="sd">&quot;&quot;&quot;计算关节力矩</span>
+
+<span class="sd">    支持三种控制模式:</span>
+
+<span class="sd">    1. P控制: 位置控制</span>
+<span class="sd">    2. V控制: 速度控制  </span>
+<span class="sd">    3. T控制: 力矩控制</span>
+<span class="sd">    &quot;&quot;&quot;</span>
+</code></pre></div>
+
+<p><strong>控制算法</strong>:</p>
+<div class="codehilite"><pre><span></span><code>力矩计算流程
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+输入: actions [num_envs, num_actions]
+    │
+    ├─ 1. 动作缩放
+    │    actions_scaled = actions <span class="gs">* action_scale</span>
+<span class="gs">    │</span>
+<span class="gs">    ├─ 2. 控制模式判断</span>
+<span class="gs">    │    │</span>
+<span class="gs">    │    ├─ P控制 (位置)</span>
+<span class="gs">    │    │   target_pos = default_pos + actions_scaled</span>
+<span class="gs">    │    │   torques = Kp*</span>(target_pos - current_pos) 
+    │    │            - Kd*current_vel
+    │    │
+    │    ├─ V控制 (速度)
+    │    │   target_vel = actions_scaled
+    │    │   torques = Kp*(target_vel - current_vel)
+    │    │
+    │    └─ T控制 (力矩)
+    │        torques = actions_scaled
+    │
+    └─ 3. 力矩限幅
+         torques = clip(torques, -torque_limits, torque_limits)
+</code></pre></div>
+
+<h3 id="44-compute_reward">4.4 奖励计算 <code>compute_reward()</code></h3>
+<p>动态组合多个奖励函数：</p>
+<div class="codehilite"><pre><span></span><code><span class="k">def</span> <span class="nf">compute_reward</span><span class="p">(</span><span class="bp">self</span><span class="p">):</span>
+<span class="w">    </span><span class="sd">&quot;&quot;&quot;计算总奖励</span>
+
+<span class="sd">    遍历所有配置的奖励函数，计算加权和</span>
+<span class="sd">    &quot;&quot;&quot;</span>
+    <span class="bp">self</span><span class="o">.</span><span class="n">rew_buf</span><span class="p">[:]</span> <span class="o">=</span> <span class="mf">0.</span>
+    <span class="k">for</span> <span class="n">name</span><span class="p">,</span> <span class="n">scale</span> <span class="ow">in</span> <span class="bp">self</span><span class="o">.</span><span class="n">reward_scales</span><span class="o">.</span><span class="n">items</span><span class="p">():</span>
+        <span class="n">rew</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">reward_functions</span><span class="p">[</span><span class="n">name</span><span class="p">]()</span> <span class="o">*</span> <span class="n">scale</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">rew_buf</span> <span class="o">+=</span> <span class="n">rew</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">episode_sums</span><span class="p">[</span><span class="n">name</span><span class="p">]</span> <span class="o">+=</span> <span class="n">rew</span>
+</code></pre></div>
+
+<p><strong>奖励函数示例</strong>:</p>
+<div class="codehilite"><pre><span></span><code>奖励系统架构
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+总奖励 = Σ(奖励函数i × 权重i)
+
+常用奖励函数:
+┌─────────────────────────────────────────────────┐
+│ 正向奖励                                          │
+├─────────────────────────────────────────────────┤
+│ • _reward_lin_vel_xy()    # 跟踪线速度           │
+│ • _reward_ang_vel_z()     # 跟踪角速度           │
+│ • _reward_feet_air_time() # 脚部滞空时间         │
+│ • _reward_stand_still()   # 保持站立             │
+└─────────────────────────────────────────────────┘
+
+┌─────────────────────────────────────────────────┐
+│ 惩罚项                                           │
+├─────────────────────────────────────────────────┤
+│ • _reward_orientation()   # 姿态偏离惩罚         │
+│ • _reward_torques()       # 力矩大小惩罚         │
+│ • _reward_dof_vel()       # 关节速度惩罚         │
+│ • _reward_dof_acc()       # 关节加速度惩罚       │
+│ • _reward_action_rate()   # 动作变化率惩罚       │
+│ • _reward_collision()     # 碰撞惩罚             │
+│ • _reward_termination()   # 终止惩罚             │
+└─────────────────────────────────────────────────┘
+</code></pre></div>
+
+<h3 id="45-compute_observations">4.5 观测构建 <code>compute_observations()</code></h3>
+<p>构建策略网络的输入观测向量：</p>
+<div class="codehilite"><pre><span></span><code><span class="k">def</span> <span class="nf">compute_observations</span><span class="p">(</span><span class="bp">self</span><span class="p">):</span>
+<span class="w">    </span><span class="sd">&quot;&quot;&quot;计算观测向量</span>
+
+<span class="sd">    标准观测包含:</span>
+
+<span class="sd">    - 命令 (3维): 线速度xy, 角速度z</span>
+<span class="sd">    - 重力投影 (3维)</span>
+<span class="sd">    - 关节位置 (num_dof维)</span>
+<span class="sd">    - 关节速度 (num_dof维)</span>
+<span class="sd">    - 动作历史 (num_actions维)</span>
+<span class="sd">    &quot;&quot;&quot;</span>
+</code></pre></div>
+
+<p><strong>观测向量结构</strong>:</p>
+<div class="codehilite"><pre><span></span><code>观测向量组成 (以G1为例, 共45维)
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+[0:3]   命令 (commands)
+        ├─ [0] 前进速度 vx
+        ├─ [1] 侧向速度 vy
+        └─ [2] 转向速度 wz
+
+[3:6]   重力投影 (projected_gravity)
+        └─ 重力在机体坐标系下的投影
+
+[6:18]  关节位置 (dof_pos - default_dof_pos)
+        └─ 12个关节的位置偏差
+
+[18:30] 关节速度 (dof_vel)
+        └─ 12个关节的速度
+
+[30:42] 上一步动作 (previous_actions)
+        └─ 12个关节的上一步动作
+
+[42:45] 可选扩展
+        └─ 子类自定义观测
+</code></pre></div>
+
+<h3 id="46-reset_idx">4.6 环境重置 <code>reset_idx()</code></h3>
+<p>重置指定的环境实例：</p>
+<div class="codehilite"><pre><span></span><code><span class="k">def</span> <span class="nf">reset_idx</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">env_ids</span><span class="p">):</span>
+<span class="w">    </span><span class="sd">&quot;&quot;&quot;重置指定环境</span>
+
+<span class="sd">    参数:</span>
+<span class="sd">        env_ids: 需要重置的环境索引</span>
+
+<span class="sd">    重置内容:</span>
+
+<span class="sd">    1. 机器人位姿</span>
+<span class="sd">    2. 关节状态</span>
+<span class="sd">    3. 缓冲区</span>
+<span class="sd">    4. 命令</span>
+<span class="sd">    5. 统计信息</span>
+<span class="sd">    &quot;&quot;&quot;</span>
+</code></pre></div>
+
+<p><strong>重置流程</strong>:</p>
+<div class="codehilite"><pre><span></span><code><span class="n">重置流程图</span>
+<span class="err">━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━</span>
+
+<span class="n">reset_idx</span><span class="p">(</span><span class="n">env_ids</span><span class="p">)</span>
+<span class="w">    </span><span class="err">│</span>
+<span class="w">    </span><span class="err">├─</span><span class="w"> </span><span class="mf">1.</span><span class="w"> </span><span class="n">重置位姿</span>
+<span class="w">    </span><span class="err">│</span><span class="w">    </span><span class="err">├─</span><span class="w"> </span><span class="n">positions</span><span class="o">[</span><span class="n">env_ids</span><span class="o">]</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">base_init_state</span><span class="o">[</span><span class="n">:3</span><span class="o">]</span>
+<span class="w">    </span><span class="err">│</span><span class="w">    </span><span class="err">└─</span><span class="w"> </span><span class="n">orientations</span><span class="o">[</span><span class="n">env_ids</span><span class="o">]</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">base_init_state</span><span class="o">[</span><span class="n">3:7</span><span class="o">]</span>
+<span class="w">    </span><span class="err">│</span>
+<span class="w">    </span><span class="err">├─</span><span class="w"> </span><span class="mf">2.</span><span class="w"> </span><span class="n">重置关节</span>
+<span class="w">    </span><span class="err">│</span><span class="w">    </span><span class="err">├─</span><span class="w"> </span><span class="n">dof_pos</span><span class="o">[</span><span class="n">env_ids</span><span class="o">]</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">default_dof_pos</span>
+<span class="w">    </span><span class="err">│</span><span class="w">    </span><span class="err">└─</span><span class="w"> </span><span class="n">dof_vel</span><span class="o">[</span><span class="n">env_ids</span><span class="o">]</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span>
+<span class="w">    </span><span class="err">│</span>
+<span class="w">    </span><span class="err">├─</span><span class="w"> </span><span class="mf">3.</span><span class="w"> </span><span class="n">重置缓冲区</span>
+<span class="w">    </span><span class="err">│</span><span class="w">    </span><span class="err">├─</span><span class="w"> </span><span class="n">last_actions</span><span class="o">[</span><span class="n">env_ids</span><span class="o">]</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span>
+<span class="w">    </span><span class="err">│</span><span class="w">    </span><span class="err">├─</span><span class="w"> </span><span class="n">episode_length</span><span class="o">[</span><span class="n">env_ids</span><span class="o">]</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span>
+<span class="w">    </span><span class="err">│</span><span class="w">    </span><span class="err">└─</span><span class="w"> </span><span class="n">reset_buf</span><span class="o">[</span><span class="n">env_ids</span><span class="o">]</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">1</span>
+<span class="w">    </span><span class="err">│</span>
+<span class="w">    </span><span class="err">├─</span><span class="w"> </span><span class="mf">4.</span><span class="w"> </span><span class="n">重新采样命令</span>
+<span class="w">    </span><span class="err">│</span><span class="w">    </span><span class="err">└─</span><span class="w"> </span><span class="n">_resample_commands</span><span class="p">(</span><span class="n">env_ids</span><span class="p">)</span>
+<span class="w">    </span><span class="err">│</span>
+<span class="w">    </span><span class="err">└─</span><span class="w"> </span><span class="mf">5.</span><span class="w"> </span><span class="n">应用到仿真器</span>
+<span class="w">         </span><span class="err">├─</span><span class="w"> </span><span class="n">set_actor_root_state_tensor</span><span class="p">()</span>
+<span class="w">         </span><span class="err">└─</span><span class="w"> </span><span class="n">set_dof_state_tensor</span><span class="p">()</span>
+</code></pre></div>
+
+<h2 id="5">5. 数据流分析</h2>
+<div class="codehilite"><pre><span></span><code>强化学习数据流
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+    ┌──────────────┐
+    │  神经网络     │
+    │   (Actor)    │
+    └──────┬───────┘
+           │ actions
+           ▼
+    ┌──────────────┐
+    │  环境Step    │ ←─── commands (速度指令)
+    │              │
+    │  ├─计算力矩   │
+    │  ├─物理仿真   │
+    │  └─状态更新   │
+    └──────┬───────┘
+           │
+    ┌──────▼───────┐
+    │   状态提取    │
+    │              │
+    │  ├─root_states│
+    │  ├─dof_states │
+    │  └─contact    │
+    └──────┬───────┘
+           │
+    ┌──────▼───────┐
+    │   奖励计算    │ ←─── reward_scales (权重)
+    │              │
+    │  Σ(ri × wi)  │
+    └──────┬───────┘
+           │ rewards
+    ┌──────▼───────┐
+    │   观测构建    │
+    │              │
+    │  ├─commands  │
+    │  ├─states    │
+    │  └─history   │
+    └──────┬───────┘
+           │ observations
+           ▼
+    返回给训练算法
+</code></pre></div>
+
+<h2 id="6">6. 与其他模块的接口</h2>
+<h3 id="61-basetask">6.1 与BaseTask的接口</h3>
+<ul>
+<li>继承基础仿真功能</li>
+<li>重写 <code>create_sim()</code>, <code>pre_physics_step()</code>, <code>post_physics_step()</code></li>
+</ul>
+<h3 id="62-isaac-gym">6.2 与Isaac Gym的接口</h3>
+<ul>
+<li><code>gym.simulate()</code>: 物理仿真</li>
+<li><code>gym.refresh_*_tensor()</code>: 状态更新</li>
+<li><code>gym.set_dof_actuation_force_tensor()</code>: 设置力矩</li>
+</ul>
+<h3 id="63">6.3 与训练算法的接口</h3>
+<ul>
+<li>提供标准Gym接口: <code>step()</code>, <code>reset()</code></li>
+<li>返回观测、奖励、终止标志</li>
+</ul>
+<h3 id="64">6.4 与配置系统的接口</h3>
+<ul>
+<li>通过 <code>LeggedRobotCfg</code> 接收所有配置</li>
+<li>支持运行时配置更新</li>
+</ul>
+<h2 id="7">7. 性能优化策略</h2>
+<h3 id="71-gpu">7.1 GPU并行化</h3>
+<ul>
+<li>所有计算在GPU上进行</li>
+<li>使用张量操作避免循环</li>
+<li>批量处理多个环境</li>
+</ul>
+<h3 id="72">7.2 内存优化</h3>
+<ul>
+<li>预分配所有缓冲区</li>
+<li>使用原地操作减少内存分配</li>
+<li>共享张量视图</li>
+</ul>
+<h3 id="73">7.3 计算优化</h3>
+<ul>
+<li>使用JIT编译加速</li>
+<li>避免CPU-GPU数据传输</li>
+<li>缓存常用计算结果</li>
+</ul>
+<h2 id="8">8. 扩展点和自定义</h2>
+<h3 id="81">8.1 自定义奖励函数</h3>
+<div class="codehilite"><pre><span></span><code><span class="k">def</span> <span class="nf">_reward_custom</span><span class="p">(</span><span class="bp">self</span><span class="p">):</span>
+<span class="w">    </span><span class="sd">&quot;&quot;&quot;自定义奖励函数示例&quot;&quot;&quot;</span>
+    <span class="k">return</span> <span class="n">torch</span><span class="o">.</span><span class="n">exp</span><span class="p">(</span><span class="o">-</span><span class="n">torch</span><span class="o">.</span><span class="n">abs</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">dof_vel</span><span class="p">)</span><span class="o">.</span><span class="n">sum</span><span class="p">(</span><span class="n">dim</span><span class="o">=</span><span class="mi">1</span><span class="p">))</span>
+</code></pre></div>
+
+<h3 id="82">8.2 自定义观测</h3>
+<div class="codehilite"><pre><span></span><code><span class="k">def</span> <span class="nf">_get_noise_scale_vec</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">cfg</span><span class="p">):</span>
+<span class="w">    </span><span class="sd">&quot;&quot;&quot;自定义观测噪声&quot;&quot;&quot;</span>
+    <span class="n">noise_vec</span> <span class="o">=</span> <span class="n">torch</span><span class="o">.</span><span class="n">zeros_like</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">obs_buf</span><span class="p">[</span><span class="mi">0</span><span class="p">])</span>
+    <span class="c1"># 设置各维度噪声...</span>
+    <span class="k">return</span> <span class="n">noise_vec</span>
+</code></pre></div>
+
+<h3 id="83">8.3 自定义终止条件</h3>
+<div class="codehilite"><pre><span></span><code><span class="k">def</span> <span class="nf">_custom_termination</span><span class="p">(</span><span class="bp">self</span><span class="p">):</span>
+<span class="w">    </span><span class="sd">&quot;&quot;&quot;自定义终止条件&quot;&quot;&quot;</span>
+    <span class="k">return</span> <span class="bp">self</span><span class="o">.</span><span class="n">root_states</span><span class="p">[:,</span> <span class="mi">2</span><span class="p">]</span> <span class="o">&lt;</span> <span class="mf">0.3</span>  <span class="c1"># 高度过低终止</span>
+</code></pre></div>
+
+<h2 id="9">9. 关键参数说明</h2>
+<p>| 参数 | 说明 | 典型值 |</p>
+<table>
+<thead>
+<tr>
+<th>参数</th>
+<th>说明</th>
+<th>典型值</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>num_envs</td>
+<td>并行环境数</td>
+<td>4096</td>
+</tr>
+<tr>
+<td>num_obs</td>
+<td>观测维度</td>
+<td>45</td>
+</tr>
+<tr>
+<td>num_actions</td>
+<td>动作维度</td>
+<td>12</td>
+</tr>
+<tr>
+<td>episode_length_s</td>
+<td>回合时长(秒)</td>
+<td>20</td>
+</tr>
+<tr>
+<td>sim_dt</td>
+<td>仿真时间步</td>
+<td>0.005</td>
+</tr>
+<tr>
+<td>control_dt</td>
+<td>控制时间步</td>
+<td>0.02</td>
+</tr>
+<tr>
+<td>decimation</td>
+<td>控制降频比</td>
+<td>4</td>
+</tr>
+<tr>
+<td>action_scale</td>
+<td>动作缩放</td>
+<td>0.5</td>
+</tr>
+<tr>
+<td>stiffness</td>
+<td>PD刚度</td>
+<td>50</td>
+</tr>
+<tr>
+<td>damping</td>
+<td>PD阻尼</td>
+<td>1.0</td>
+</tr>
+</tbody>
+</table>
+<h2 id="10">10. 总结</h2>
+<p><code>LeggedRobot</code> 类是整个项目的核心，它：</p>
+<ol>
+<li><strong>提供了完整的RL环境接口</strong> - 实现了标准的Gym接口</li>
+<li><strong>高度可配置</strong> - 通过配置文件控制所有参数</li>
+<li><strong>高性能</strong> - 充分利用GPU并行计算</li>
+<li><strong>易于扩展</strong> - 提供了清晰的扩展点</li>
+<li><strong>模块化设计</strong> - 奖励、观测、控制等模块相互独立</li>
+</ol>
+<p>这个类的设计体现了现代深度强化学习在机器人控制中的最佳实践，特别是在大规模并行仿真和高效计算方面的优化。</p>
+            </article>
+            
+            <nav class="page-nav"><a href="00_overview.html" class="nav-link prev">← Unitree RL Gym 项目总览</a><a href="02_train.html" class="nav-link next">Train.py 训练脚本详细分析 →</a></nav>
+        </main>
+    </div>
+</body>
+</html>

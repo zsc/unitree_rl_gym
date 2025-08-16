@@ -1,0 +1,595 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <base href="./">
+    <title>TaskRegistry 任务注册器详细分析</title>
+    <link rel="stylesheet" href="assets/style.css">
+    <link rel="stylesheet" href="assets/highlight.css">
+    <script src="assets/script.js" defer></script>
+    <script id="MathJax-script" async src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
+    <script>
+        window.MathJax = {
+            tex: {
+                inlineMath: [['$', '$']],
+                displayMath: [['$$', '$$']],
+                processEscapes: false,
+                packages: {'[+]': ['noerrors', 'ams']}
+            },
+            options: {
+                ignoreHtmlClass: 'tex2jax_ignore',
+                processHtmlClass: 'tex2jax_process'
+            },
+            loader: {
+                load: ['[tex]/noerrors', '[tex]/ams']
+            }
+        };
+    </script>
+</head>
+<body>
+    <div class="container">
+        <nav id="sidebar" class="sidebar">
+            <div class="sidebar-header">
+                <h3>目录</h3>
+                <button id="sidebar-toggle" class="sidebar-toggle">
+                    <span></span>
+                    <span></span>
+                    <span></span>
+                </button>
+            </div>
+            <div class="sidebar-search">
+                <input type="text" id="sidebar-search-input" placeholder="搜索..." autocomplete="off">
+            </div>
+            <div id="tree-container">
+                <ul class="nav-list"><li class=""><a href="00_overview.html">Unitree RL Gym 项目总览</a></li><li class=""><a href="01_legged_robot.html">LeggedRobot 类详细分析</a></li><li class=""><a href="02_train.html">Train.py 训练脚本详细分析</a></li><li class=""><a href="03_legged_robot_config.html">LeggedRobotCfg 配置系统详细分析</a></li><li class=""><a href="04_deploy_real.html">Deploy_real.py 实物部署脚本详细分析</a></li><li class="active"><a href="05_task_registry.html">TaskRegistry 任务注册器详细分析</a></li><li class=""><a href="legged_robot.html">LeggedRobot 类详细分析文档</a></li></ul>
+            </div>
+        </nav>
+        
+        <main class="content">
+            <article>
+                <h1 id="taskregistry">TaskRegistry 任务注册器详细分析</h1>
+<h2 id="1">1. 文件概述</h2>
+<p><strong>文件路径</strong>: <code>legged_gym/utils/task_registry.py</code></p>
+<p><strong>作用</strong>: TaskRegistry 是整个项目的任务管理中心，负责：</p>
+<ul>
+<li>注册和管理所有机器人环境</li>
+<li>统一创建环境和算法实例</li>
+<li>处理配置的加载和更新</li>
+<li>管理训练和测试的日志路径</li>
+</ul>
+<h2 id="2">2. 核心设计模式</h2>
+<div class="codehilite"><pre><span></span><code><span class="err">任务注册器架构</span>
+<span class="err">━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━</span>
+
+<span class="w">         </span><span class="n">TaskRegistry</span><span class="w"> </span><span class="p">(</span><span class="err">单例模式</span><span class="p">)</span>
+<span class="w">               </span><span class="err">│</span>
+<span class="w">    </span><span class="err">┌──────────┼──────────┐</span>
+<span class="w">    </span><span class="err">│</span><span class="w">          </span><span class="err">│</span><span class="w">          </span><span class="err">│</span>
+<span class="n">register</span><span class="p">()</span><span class="w">  </span><span class="n">make_env</span><span class="p">()</span><span class="w">  </span><span class="n">make_alg_runner</span><span class="p">()</span>
+<span class="w">    </span><span class="err">│</span><span class="w">          </span><span class="err">│</span><span class="w">          </span><span class="err">│</span>
+<span class="w">    </span><span class="err">▼</span><span class="w">          </span><span class="err">▼</span><span class="w">          </span><span class="err">▼</span>
+<span class="err">任务注册</span><span class="w">    </span><span class="err">环境创建</span><span class="w">    </span><span class="err">算法创建</span>
+
+<span class="err">注册表结构</span><span class="o">:</span>
+<span class="p">{</span>
+<span class="w">    </span><span class="s">&quot;g1&quot;</span><span class="o">:</span><span class="w"> </span><span class="p">{</span>
+<span class="w">        </span><span class="s">&quot;task_class&quot;</span><span class="o">:</span><span class="w"> </span><span class="n">G1Robot</span><span class="p">,</span>
+<span class="w">        </span><span class="s">&quot;env_cfg&quot;</span><span class="o">:</span><span class="w"> </span><span class="n">G1RoughCfg</span><span class="p">(),</span>
+<span class="w">        </span><span class="s">&quot;train_cfg&quot;</span><span class="o">:</span><span class="w"> </span><span class="n">G1RoughCfgPPO</span><span class="p">()</span>
+<span class="w">    </span><span class="p">},</span>
+<span class="w">    </span><span class="s">&quot;h1&quot;</span><span class="o">:</span><span class="w"> </span><span class="p">{</span>
+<span class="w">        </span><span class="s">&quot;task_class&quot;</span><span class="o">:</span><span class="w"> </span><span class="n">H1Robot</span><span class="p">,</span>
+<span class="w">        </span><span class="s">&quot;env_cfg&quot;</span><span class="o">:</span><span class="w"> </span><span class="n">H1RoughCfg</span><span class="p">(),</span>
+<span class="w">        </span><span class="s">&quot;train_cfg&quot;</span><span class="o">:</span><span class="w"> </span><span class="n">H1RoughCfgPPO</span><span class="p">()</span>
+<span class="w">    </span><span class="p">},</span>
+<span class="w">    </span><span class="p">...</span>
+<span class="p">}</span>
+</code></pre></div>
+
+<h2 id="3">3. 核心类实现</h2>
+<h3 id="31-taskregistry">3.1 TaskRegistry 类</h3>
+<div class="codehilite"><pre><span></span><code><span class="k">class</span> <span class="nc">TaskRegistry</span><span class="p">:</span>
+<span class="w">    </span><span class="sd">&quot;&quot;&quot;任务注册器</span>
+
+<span class="sd">    单例模式实现，管理所有任务的注册和创建</span>
+<span class="sd">    &quot;&quot;&quot;</span>
+
+    <span class="k">def</span> <span class="fm">__init__</span><span class="p">(</span><span class="bp">self</span><span class="p">):</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">task_classes</span> <span class="o">=</span> <span class="p">{}</span>     <span class="c1"># 任务类字典</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">env_cfgs</span> <span class="o">=</span> <span class="p">{}</span>         <span class="c1"># 环境配置字典</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">train_cfgs</span> <span class="o">=</span> <span class="p">{}</span>       <span class="c1"># 训练配置字典</span>
+
+    <span class="k">def</span> <span class="nf">register</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">name</span><span class="p">,</span> <span class="n">task_class</span><span class="p">,</span> <span class="n">env_cfg</span><span class="p">,</span> <span class="n">train_cfg</span><span class="p">):</span>
+<span class="w">        </span><span class="sd">&quot;&quot;&quot;注册新任务</span>
+
+<span class="sd">        参数:</span>
+<span class="sd">            name: 任务名称 (如 &quot;g1&quot;, &quot;h1&quot;)</span>
+<span class="sd">            task_class: 环境类 (如 G1Robot)</span>
+<span class="sd">            env_cfg: 环境配置实例</span>
+<span class="sd">            train_cfg: 训练配置实例</span>
+<span class="sd">        &quot;&quot;&quot;</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">task_classes</span><span class="p">[</span><span class="n">name</span><span class="p">]</span> <span class="o">=</span> <span class="n">task_class</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">env_cfgs</span><span class="p">[</span><span class="n">name</span><span class="p">]</span> <span class="o">=</span> <span class="n">env_cfg</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">train_cfgs</span><span class="p">[</span><span class="n">name</span><span class="p">]</span> <span class="o">=</span> <span class="n">train_cfg</span>
+</code></pre></div>
+
+<h3 id="32-make_env">3.2 环境创建 make_env()</h3>
+<div class="codehilite"><pre><span></span><code><span class="k">def</span> <span class="nf">make_env</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">name</span><span class="p">,</span> <span class="n">args</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="n">env_cfg</span><span class="o">=</span><span class="kc">None</span><span class="p">):</span>
+<span class="w">    </span><span class="sd">&quot;&quot;&quot;创建环境实例</span>
+
+<span class="sd">    参数:</span>
+<span class="sd">        name: 任务名称</span>
+<span class="sd">        args: 命令行参数</span>
+<span class="sd">        env_cfg: 自定义配置(可选)</span>
+
+<span class="sd">    返回:</span>
+<span class="sd">        env: 环境实例</span>
+<span class="sd">        env_cfg: 使用的配置</span>
+<span class="sd">    &quot;&quot;&quot;</span>
+    <span class="c1"># 1. 获取注册的配置</span>
+    <span class="k">if</span> <span class="n">env_cfg</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
+        <span class="n">env_cfg</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">get_cfg</span><span class="p">(</span><span class="n">name</span><span class="p">)</span>
+
+    <span class="c1"># 2. 从命令行更新配置</span>
+    <span class="k">if</span> <span class="n">args</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">:</span>
+        <span class="n">env_cfg</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">update_cfg_from_args</span><span class="p">(</span><span class="n">env_cfg</span><span class="p">,</span> <span class="n">args</span><span class="p">)</span>
+
+    <span class="c1"># 3. 解析仿真参数</span>
+    <span class="n">sim_params</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">parse_sim_params</span><span class="p">(</span><span class="n">args</span><span class="p">,</span> <span class="n">env_cfg</span><span class="p">)</span>
+
+    <span class="c1"># 4. 创建环境实例</span>
+    <span class="n">task_class</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">get_task_class</span><span class="p">(</span><span class="n">name</span><span class="p">)</span>
+    <span class="n">env</span> <span class="o">=</span> <span class="n">task_class</span><span class="p">(</span>
+        <span class="n">cfg</span><span class="o">=</span><span class="n">env_cfg</span><span class="p">,</span>
+        <span class="n">sim_params</span><span class="o">=</span><span class="n">sim_params</span><span class="p">,</span>
+        <span class="n">physics_engine</span><span class="o">=</span><span class="n">args</span><span class="o">.</span><span class="n">physics_engine</span><span class="p">,</span>
+        <span class="n">sim_device</span><span class="o">=</span><span class="n">args</span><span class="o">.</span><span class="n">sim_device</span><span class="p">,</span>
+        <span class="n">headless</span><span class="o">=</span><span class="n">args</span><span class="o">.</span><span class="n">headless</span>
+    <span class="p">)</span>
+
+    <span class="k">return</span> <span class="n">env</span><span class="p">,</span> <span class="n">env_cfg</span>
+</code></pre></div>
+
+<p><strong>环境创建流程图</strong>:</p>
+<div class="codehilite"><pre><span></span><code><span class="n">make_env</span><span class="p">()</span><span class="w"> </span><span class="err">执行流程</span>
+<span class="err">━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━</span>
+
+<span class="n">make_env</span><span class="p">(</span><span class="n">name</span><span class="o">=</span><span class="s">&quot;g1&quot;</span><span class="p">,</span><span class="w"> </span><span class="n">args</span><span class="p">)</span>
+<span class="w">    </span><span class="err">│</span>
+<span class="w">    </span><span class="err">├─</span><span class="w"> </span><span class="mf">1.</span><span class="w"> </span><span class="err">查找注册表</span>
+<span class="w">    </span><span class="err">│</span><span class="w">    </span><span class="n">registry</span><span class="p">[</span><span class="s">&quot;g1&quot;</span><span class="p">]</span><span class="w"> </span><span class="err">→</span><span class="w"> </span><span class="n">G1Robot</span><span class="p">,</span><span class="w"> </span><span class="n">G1RoughCfg</span>
+<span class="w">    </span><span class="err">│</span>
+<span class="w">    </span><span class="err">├─</span><span class="w"> </span><span class="mf">2.</span><span class="w"> </span><span class="err">配置处理</span>
+<span class="w">    </span><span class="err">│</span><span class="w">    </span><span class="err">├─</span><span class="w"> </span><span class="err">加载默认配置</span>
+<span class="w">    </span><span class="err">│</span><span class="w">    </span><span class="err">├─</span><span class="w"> </span><span class="err">应用命令行参数</span>
+<span class="w">    </span><span class="err">│</span><span class="w">    </span><span class="err">└─</span><span class="w"> </span><span class="err">验证配置完整性</span>
+<span class="w">    </span><span class="err">│</span>
+<span class="w">    </span><span class="err">├─</span><span class="w"> </span><span class="mf">3.</span><span class="w"> </span><span class="err">仿真参数</span>
+<span class="w">    </span><span class="err">│</span><span class="w">    </span><span class="err">├─</span><span class="w"> </span><span class="err">设置物理引擎</span><span class="w"> </span><span class="p">(</span><span class="n">PhysX</span><span class="p">)</span>
+<span class="w">    </span><span class="err">│</span><span class="w">    </span><span class="err">├─</span><span class="w"> </span><span class="err">配置</span><span class="n">GPU设备</span>
+<span class="w">    </span><span class="err">│</span><span class="w">    </span><span class="err">└─</span><span class="w"> </span><span class="err">设置仿真时间步</span>
+<span class="w">    </span><span class="err">│</span>
+<span class="w">    </span><span class="err">└─</span><span class="w"> </span><span class="mf">4.</span><span class="w"> </span><span class="err">实例化环境</span>
+<span class="w">         </span><span class="n">new</span><span class="w"> </span><span class="n">G1Robot</span><span class="p">(</span><span class="n">cfg</span><span class="p">,</span><span class="w"> </span><span class="n">sim_params</span><span class="p">,</span><span class="w"> </span><span class="p">...)</span>
+</code></pre></div>
+
+<h3 id="33-make_alg_runner">3.3 算法创建 make_alg_runner()</h3>
+<div class="codehilite"><pre><span></span><code><span class="k">def</span> <span class="nf">make_alg_runner</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">env</span><span class="p">,</span> <span class="n">name</span><span class="p">,</span> <span class="n">args</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="n">train_cfg</span><span class="o">=</span><span class="kc">None</span><span class="p">):</span>
+<span class="w">    </span><span class="sd">&quot;&quot;&quot;创建算法运行器</span>
+
+<span class="sd">    参数:</span>
+<span class="sd">        env: 环境实例</span>
+<span class="sd">        name: 任务名称</span>
+<span class="sd">        args: 命令行参数</span>
+<span class="sd">        train_cfg: 训练配置</span>
+
+<span class="sd">    返回:</span>
+<span class="sd">        runner: PPO运行器</span>
+<span class="sd">        train_cfg: 使用的配置</span>
+<span class="sd">    &quot;&quot;&quot;</span>
+    <span class="c1"># 1. 获取训练配置</span>
+    <span class="k">if</span> <span class="n">train_cfg</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
+        <span class="n">train_cfg</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">get_train_cfg</span><span class="p">(</span><span class="n">name</span><span class="p">)</span>
+
+    <span class="c1"># 2. 设置日志路径</span>
+    <span class="n">log_dir</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">get_log_dir</span><span class="p">(</span><span class="n">name</span><span class="p">,</span> <span class="n">args</span><span class="p">)</span>
+
+    <span class="c1"># 3. 处理模型加载</span>
+    <span class="n">resume_path</span> <span class="o">=</span> <span class="kc">None</span>
+    <span class="k">if</span> <span class="n">args</span><span class="o">.</span><span class="n">resume</span><span class="p">:</span>
+        <span class="n">resume_path</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">get_load_path</span><span class="p">(</span>
+            <span class="n">log_dir</span><span class="p">,</span> 
+            <span class="n">args</span><span class="o">.</span><span class="n">load_run</span><span class="p">,</span> 
+            <span class="n">args</span><span class="o">.</span><span class="n">checkpoint</span>
+        <span class="p">)</span>
+
+    <span class="c1"># 4. 创建PPO运行器</span>
+    <span class="n">runner</span> <span class="o">=</span> <span class="n">OnPolicyRunner</span><span class="p">(</span>
+        <span class="n">env</span><span class="o">=</span><span class="n">env</span><span class="p">,</span>
+        <span class="n">train_cfg</span><span class="o">=</span><span class="n">train_cfg</span><span class="p">,</span>
+        <span class="n">log_dir</span><span class="o">=</span><span class="n">log_dir</span><span class="p">,</span>
+        <span class="n">device</span><span class="o">=</span><span class="n">args</span><span class="o">.</span><span class="n">rl_device</span><span class="p">,</span>
+        <span class="n">resume</span><span class="o">=</span><span class="n">resume_path</span>
+    <span class="p">)</span>
+
+    <span class="k">return</span> <span class="n">runner</span><span class="p">,</span> <span class="n">train_cfg</span>
+</code></pre></div>
+
+<h3 id="34">3.4 配置更新机制</h3>
+<div class="codehilite"><pre><span></span><code><span class="k">def</span> <span class="nf">update_cfg_from_args</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">env_cfg</span><span class="p">,</span> <span class="n">args</span><span class="p">):</span>
+<span class="w">    </span><span class="sd">&quot;&quot;&quot;从命令行参数更新配置</span>
+
+<span class="sd">    优先级: 命令行 &gt; 配置文件</span>
+<span class="sd">    &quot;&quot;&quot;</span>
+    <span class="c1"># 环境参数</span>
+    <span class="k">if</span> <span class="nb">hasattr</span><span class="p">(</span><span class="n">args</span><span class="p">,</span> <span class="s1">&#39;num_envs&#39;</span><span class="p">)</span> <span class="ow">and</span> <span class="n">args</span><span class="o">.</span><span class="n">num_envs</span><span class="p">:</span>
+        <span class="n">env_cfg</span><span class="o">.</span><span class="n">env</span><span class="o">.</span><span class="n">num_envs</span> <span class="o">=</span> <span class="n">args</span><span class="o">.</span><span class="n">num_envs</span>
+
+    <span class="c1"># 仿真参数</span>
+    <span class="k">if</span> <span class="nb">hasattr</span><span class="p">(</span><span class="n">args</span><span class="p">,</span> <span class="s1">&#39;headless&#39;</span><span class="p">):</span>
+        <span class="n">env_cfg</span><span class="o">.</span><span class="n">viewer</span><span class="o">.</span><span class="n">enable</span> <span class="o">=</span> <span class="ow">not</span> <span class="n">args</span><span class="o">.</span><span class="n">headless</span>
+
+    <span class="c1"># 随机种子</span>
+    <span class="k">if</span> <span class="nb">hasattr</span><span class="p">(</span><span class="n">args</span><span class="p">,</span> <span class="s1">&#39;seed&#39;</span><span class="p">):</span>
+        <span class="n">env_cfg</span><span class="o">.</span><span class="n">seed</span> <span class="o">=</span> <span class="n">args</span><span class="o">.</span><span class="n">seed</span>
+
+    <span class="c1"># 设备配置</span>
+    <span class="k">if</span> <span class="nb">hasattr</span><span class="p">(</span><span class="n">args</span><span class="p">,</span> <span class="s1">&#39;sim_device&#39;</span><span class="p">):</span>
+        <span class="n">env_cfg</span><span class="o">.</span><span class="n">sim</span><span class="o">.</span><span class="n">device</span> <span class="o">=</span> <span class="n">args</span><span class="o">.</span><span class="n">sim_device</span>
+
+    <span class="k">return</span> <span class="n">env_cfg</span>
+</code></pre></div>
+
+<h2 id="4">4. 任务注册流程</h2>
+<h3 id="41">4.1 注册示例</h3>
+<div class="codehilite"><pre><span></span><code><span class="c1"># 在 legged_gym/envs/__init__.py 中</span>
+
+<span class="kn">from</span> <span class="nn">legged_gym.utils</span> <span class="kn">import</span> <span class="n">task_registry</span>
+<span class="kn">from</span> <span class="nn">legged_gym.envs.g1</span> <span class="kn">import</span> <span class="n">G1Robot</span><span class="p">,</span> <span class="n">G1RoughCfg</span><span class="p">,</span> <span class="n">G1RoughCfgPPO</span>
+<span class="kn">from</span> <span class="nn">legged_gym.envs.h1</span> <span class="kn">import</span> <span class="n">H1Robot</span><span class="p">,</span> <span class="n">H1RoughCfg</span><span class="p">,</span> <span class="n">H1RoughCfgPPO</span>
+
+<span class="c1"># 注册G1机器人</span>
+<span class="n">task_registry</span><span class="o">.</span><span class="n">register</span><span class="p">(</span>
+    <span class="n">name</span><span class="o">=</span><span class="s2">&quot;g1&quot;</span><span class="p">,</span>
+    <span class="n">task_class</span><span class="o">=</span><span class="n">G1Robot</span><span class="p">,</span>
+    <span class="n">env_cfg</span><span class="o">=</span><span class="n">G1RoughCfg</span><span class="p">(),</span>
+    <span class="n">train_cfg</span><span class="o">=</span><span class="n">G1RoughCfgPPO</span><span class="p">()</span>
+<span class="p">)</span>
+
+<span class="c1"># 注册H1机器人</span>
+<span class="n">task_registry</span><span class="o">.</span><span class="n">register</span><span class="p">(</span>
+    <span class="n">name</span><span class="o">=</span><span class="s2">&quot;h1&quot;</span><span class="p">,</span> 
+    <span class="n">task_class</span><span class="o">=</span><span class="n">H1Robot</span><span class="p">,</span>
+    <span class="n">env_cfg</span><span class="o">=</span><span class="n">H1RoughCfg</span><span class="p">(),</span>
+    <span class="n">train_cfg</span><span class="o">=</span><span class="n">H1RoughCfgPPO</span><span class="p">()</span>
+<span class="p">)</span>
+</code></pre></div>
+
+<h3 id="42">4.2 注册时机</h3>
+<div class="codehilite"><pre><span></span><code><span class="n">注册时序图</span>
+<span class="err">━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━</span>
+
+<span class="n">Python启动</span>
+    <span class="err">│</span>
+    <span class="err">├─</span> <span class="kn">import</span> <span class="nn">legged_gym</span>
+    <span class="err">│</span>    <span class="err">│</span>
+    <span class="err">│</span>    <span class="err">└─</span> <span class="n">legged_gym</span><span class="o">/</span><span class="fm">__init__</span><span class="o">.</span><span class="n">py</span>
+    <span class="err">│</span>         <span class="err">│</span>
+    <span class="err">│</span>         <span class="err">└─</span> <span class="kn">import</span> <span class="nn">legged_gym.envs</span>
+    <span class="err">│</span>              <span class="err">│</span>
+    <span class="err">│</span>              <span class="err">└─</span> <span class="n">legged_gym</span><span class="o">/</span><span class="n">envs</span><span class="o">/</span><span class="fm">__init__</span><span class="o">.</span><span class="n">py</span>
+    <span class="err">│</span>                   <span class="err">│</span>
+    <span class="err">│</span>                   <span class="err">├─</span> <span class="n">导入所有环境类</span>
+    <span class="err">│</span>                   <span class="err">└─</span> <span class="n">调用task_registry</span><span class="o">.</span><span class="n">register</span><span class="p">()</span>
+    <span class="err">│</span>
+    <span class="err">└─</span> <span class="n">注册表就绪</span><span class="err">，</span><span class="n">可以使用</span>
+</code></pre></div>
+
+<h2 id="5">5. 日志管理</h2>
+<h3 id="51">5.1 日志路径生成</h3>
+<div class="codehilite"><pre><span></span><code><span class="k">def</span> <span class="nf">get_log_dir</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">name</span><span class="p">,</span> <span class="n">args</span><span class="p">):</span>
+<span class="w">    </span><span class="sd">&quot;&quot;&quot;生成日志目录路径</span>
+
+<span class="sd">    目录结构:</span>
+<span class="sd">    logs/</span>
+<span class="sd">    └── {task_name}/</span>
+<span class="sd">        └── {date}_{time}_{run_name}/</span>
+<span class="sd">            ├── model_*.pt</span>
+<span class="sd">            └── summaries/</span>
+<span class="sd">    &quot;&quot;&quot;</span>
+    <span class="c1"># 根目录</span>
+    <span class="n">log_root</span> <span class="o">=</span> <span class="n">os</span><span class="o">.</span><span class="n">path</span><span class="o">.</span><span class="n">join</span><span class="p">(</span><span class="n">LEGGED_GYM_ROOT_DIR</span><span class="p">,</span> <span class="s1">&#39;logs&#39;</span><span class="p">,</span> <span class="n">name</span><span class="p">)</span>
+
+    <span class="c1"># 生成运行名称</span>
+    <span class="k">if</span> <span class="n">args</span><span class="o">.</span><span class="n">run_name</span><span class="p">:</span>
+        <span class="n">run_name</span> <span class="o">=</span> <span class="n">args</span><span class="o">.</span><span class="n">run_name</span>
+    <span class="k">else</span><span class="p">:</span>
+        <span class="n">run_name</span> <span class="o">=</span> <span class="sa">f</span><span class="s2">&quot;run_</span><span class="si">{</span><span class="n">random</span><span class="o">.</span><span class="n">randint</span><span class="p">(</span><span class="mi">0</span><span class="p">,</span><span class="w"> </span><span class="mi">999</span><span class="p">)</span><span class="si">:</span><span class="s2">03d</span><span class="si">}</span><span class="s2">&quot;</span>
+
+    <span class="c1"># 时间戳</span>
+    <span class="n">timestamp</span> <span class="o">=</span> <span class="n">datetime</span><span class="o">.</span><span class="n">now</span><span class="p">()</span><span class="o">.</span><span class="n">strftime</span><span class="p">(</span><span class="s2">&quot;%b</span><span class="si">%d</span><span class="s2">_%H-%M-%S&quot;</span><span class="p">)</span>
+
+    <span class="c1"># 完整路径</span>
+    <span class="n">log_dir</span> <span class="o">=</span> <span class="n">os</span><span class="o">.</span><span class="n">path</span><span class="o">.</span><span class="n">join</span><span class="p">(</span><span class="n">log_root</span><span class="p">,</span> <span class="sa">f</span><span class="s2">&quot;</span><span class="si">{</span><span class="n">timestamp</span><span class="si">}</span><span class="s2">_</span><span class="si">{</span><span class="n">run_name</span><span class="si">}</span><span class="s2">&quot;</span><span class="p">)</span>
+
+    <span class="c1"># 创建目录</span>
+    <span class="n">os</span><span class="o">.</span><span class="n">makedirs</span><span class="p">(</span><span class="n">log_dir</span><span class="p">,</span> <span class="n">exist_ok</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>
+    <span class="n">os</span><span class="o">.</span><span class="n">makedirs</span><span class="p">(</span><span class="n">os</span><span class="o">.</span><span class="n">path</span><span class="o">.</span><span class="n">join</span><span class="p">(</span><span class="n">log_dir</span><span class="p">,</span> <span class="s1">&#39;summaries&#39;</span><span class="p">),</span> <span class="n">exist_ok</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>
+
+    <span class="k">return</span> <span class="n">log_dir</span>
+</code></pre></div>
+
+<h3 id="52">5.2 模型加载路径</h3>
+<div class="codehilite"><pre><span></span><code><span class="k">def</span> <span class="nf">get_load_path</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">log_root</span><span class="p">,</span> <span class="n">load_run</span><span class="o">=-</span><span class="mi">1</span><span class="p">,</span> <span class="n">checkpoint</span><span class="o">=-</span><span class="mi">1</span><span class="p">):</span>
+<span class="w">    </span><span class="sd">&quot;&quot;&quot;获取模型加载路径</span>
+
+<span class="sd">    参数:</span>
+<span class="sd">        log_root: 日志根目录</span>
+<span class="sd">        load_run: 运行索引 (-1表示最新)</span>
+<span class="sd">        checkpoint: 检查点索引 (-1表示最新)</span>
+<span class="sd">    &quot;&quot;&quot;</span>
+    <span class="c1"># 获取所有运行</span>
+    <span class="n">runs</span> <span class="o">=</span> <span class="nb">sorted</span><span class="p">(</span><span class="n">os</span><span class="o">.</span><span class="n">listdir</span><span class="p">(</span><span class="n">log_root</span><span class="p">))</span>
+
+    <span class="c1"># 选择运行</span>
+    <span class="k">if</span> <span class="n">load_run</span> <span class="o">==</span> <span class="o">-</span><span class="mi">1</span><span class="p">:</span>
+        <span class="n">run_dir</span> <span class="o">=</span> <span class="n">os</span><span class="o">.</span><span class="n">path</span><span class="o">.</span><span class="n">join</span><span class="p">(</span><span class="n">log_root</span><span class="p">,</span> <span class="n">runs</span><span class="p">[</span><span class="o">-</span><span class="mi">1</span><span class="p">])</span>  <span class="c1"># 最新运行</span>
+    <span class="k">else</span><span class="p">:</span>
+        <span class="n">run_dir</span> <span class="o">=</span> <span class="n">os</span><span class="o">.</span><span class="n">path</span><span class="o">.</span><span class="n">join</span><span class="p">(</span><span class="n">log_root</span><span class="p">,</span> <span class="n">runs</span><span class="p">[</span><span class="n">load_run</span><span class="p">])</span>
+
+    <span class="c1"># 获取所有模型文件</span>
+    <span class="n">models</span> <span class="o">=</span> <span class="p">[</span><span class="n">f</span> <span class="k">for</span> <span class="n">f</span> <span class="ow">in</span> <span class="n">os</span><span class="o">.</span><span class="n">listdir</span><span class="p">(</span><span class="n">run_dir</span><span class="p">)</span> <span class="k">if</span> <span class="n">f</span><span class="o">.</span><span class="n">startswith</span><span class="p">(</span><span class="s1">&#39;model_&#39;</span><span class="p">)]</span>
+    <span class="n">models</span><span class="o">.</span><span class="n">sort</span><span class="p">(</span><span class="n">key</span><span class="o">=</span><span class="k">lambda</span> <span class="n">x</span><span class="p">:</span> <span class="nb">int</span><span class="p">(</span><span class="n">x</span><span class="o">.</span><span class="n">split</span><span class="p">(</span><span class="s1">&#39;_&#39;</span><span class="p">)[</span><span class="mi">1</span><span class="p">]</span><span class="o">.</span><span class="n">split</span><span class="p">(</span><span class="s1">&#39;.&#39;</span><span class="p">)[</span><span class="mi">0</span><span class="p">]))</span>
+
+    <span class="c1"># 选择检查点</span>
+    <span class="k">if</span> <span class="n">checkpoint</span> <span class="o">==</span> <span class="o">-</span><span class="mi">1</span><span class="p">:</span>
+        <span class="n">model_path</span> <span class="o">=</span> <span class="n">os</span><span class="o">.</span><span class="n">path</span><span class="o">.</span><span class="n">join</span><span class="p">(</span><span class="n">run_dir</span><span class="p">,</span> <span class="n">models</span><span class="p">[</span><span class="o">-</span><span class="mi">1</span><span class="p">])</span>  <span class="c1"># 最新模型</span>
+    <span class="k">else</span><span class="p">:</span>
+        <span class="n">model_path</span> <span class="o">=</span> <span class="n">os</span><span class="o">.</span><span class="n">path</span><span class="o">.</span><span class="n">join</span><span class="p">(</span><span class="n">run_dir</span><span class="p">,</span> <span class="sa">f</span><span class="s1">&#39;model_</span><span class="si">{</span><span class="n">checkpoint</span><span class="si">}</span><span class="s1">.pt&#39;</span><span class="p">)</span>
+
+    <span class="k">return</span> <span class="n">model_path</span>
+</code></pre></div>
+
+<h2 id="6">6. 仿真参数解析</h2>
+<h3 id="61-parse_sim_params">6.1 parse_sim_params()</h3>
+<div class="codehilite"><pre><span></span><code><span class="k">def</span> <span class="nf">parse_sim_params</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">args</span><span class="p">,</span> <span class="n">cfg</span><span class="p">):</span>
+<span class="w">    </span><span class="sd">&quot;&quot;&quot;解析Isaac Gym仿真参数</span>
+
+<span class="sd">    配置PhysX物理引擎参数</span>
+<span class="sd">    &quot;&quot;&quot;</span>
+    <span class="n">sim_params</span> <span class="o">=</span> <span class="n">gymapi</span><span class="o">.</span><span class="n">SimParams</span><span class="p">()</span>
+
+    <span class="c1"># 基础参数</span>
+    <span class="n">sim_params</span><span class="o">.</span><span class="n">dt</span> <span class="o">=</span> <span class="n">cfg</span><span class="o">.</span><span class="n">sim</span><span class="o">.</span><span class="n">dt</span>
+    <span class="n">sim_params</span><span class="o">.</span><span class="n">substeps</span> <span class="o">=</span> <span class="n">cfg</span><span class="o">.</span><span class="n">sim</span><span class="o">.</span><span class="n">substeps</span>
+    <span class="n">sim_params</span><span class="o">.</span><span class="n">up_axis</span> <span class="o">=</span> <span class="n">gymapi</span><span class="o">.</span><span class="n">UP_AXIS_Z</span>
+    <span class="n">sim_params</span><span class="o">.</span><span class="n">gravity</span> <span class="o">=</span> <span class="n">gymapi</span><span class="o">.</span><span class="n">Vec3</span><span class="p">(</span><span class="o">*</span><span class="n">cfg</span><span class="o">.</span><span class="n">sim</span><span class="o">.</span><span class="n">gravity</span><span class="p">)</span>
+
+    <span class="c1"># PhysX参数</span>
+    <span class="n">sim_params</span><span class="o">.</span><span class="n">physx</span><span class="o">.</span><span class="n">use_gpu</span> <span class="o">=</span> <span class="n">cfg</span><span class="o">.</span><span class="n">sim</span><span class="o">.</span><span class="n">use_gpu</span>
+    <span class="n">sim_params</span><span class="o">.</span><span class="n">physx</span><span class="o">.</span><span class="n">solver_type</span> <span class="o">=</span> <span class="n">cfg</span><span class="o">.</span><span class="n">sim</span><span class="o">.</span><span class="n">physx</span><span class="o">.</span><span class="n">solver_type</span>
+    <span class="n">sim_params</span><span class="o">.</span><span class="n">physx</span><span class="o">.</span><span class="n">num_position_iterations</span> <span class="o">=</span> <span class="n">cfg</span><span class="o">.</span><span class="n">sim</span><span class="o">.</span><span class="n">physx</span><span class="o">.</span><span class="n">num_position_iterations</span>
+    <span class="n">sim_params</span><span class="o">.</span><span class="n">physx</span><span class="o">.</span><span class="n">num_velocity_iterations</span> <span class="o">=</span> <span class="n">cfg</span><span class="o">.</span><span class="n">sim</span><span class="o">.</span><span class="n">physx</span><span class="o">.</span><span class="n">num_velocity_iterations</span>
+    <span class="n">sim_params</span><span class="o">.</span><span class="n">physx</span><span class="o">.</span><span class="n">contact_offset</span> <span class="o">=</span> <span class="n">cfg</span><span class="o">.</span><span class="n">sim</span><span class="o">.</span><span class="n">physx</span><span class="o">.</span><span class="n">contact_offset</span>
+    <span class="n">sim_params</span><span class="o">.</span><span class="n">physx</span><span class="o">.</span><span class="n">rest_offset</span> <span class="o">=</span> <span class="n">cfg</span><span class="o">.</span><span class="n">sim</span><span class="o">.</span><span class="n">physx</span><span class="o">.</span><span class="n">rest_offset</span>
+    <span class="n">sim_params</span><span class="o">.</span><span class="n">physx</span><span class="o">.</span><span class="n">bounce_threshold_velocity</span> <span class="o">=</span> <span class="n">cfg</span><span class="o">.</span><span class="n">sim</span><span class="o">.</span><span class="n">physx</span><span class="o">.</span><span class="n">bounce_threshold_velocity</span>
+    <span class="n">sim_params</span><span class="o">.</span><span class="n">physx</span><span class="o">.</span><span class="n">max_depenetration_velocity</span> <span class="o">=</span> <span class="n">cfg</span><span class="o">.</span><span class="n">sim</span><span class="o">.</span><span class="n">physx</span><span class="o">.</span><span class="n">max_depenetration_velocity</span>
+
+    <span class="c1"># GPU设置</span>
+    <span class="k">if</span> <span class="n">args</span><span class="o">.</span><span class="n">sim_device</span><span class="o">.</span><span class="n">startswith</span><span class="p">(</span><span class="s2">&quot;cuda&quot;</span><span class="p">):</span>
+        <span class="n">device_id</span> <span class="o">=</span> <span class="nb">int</span><span class="p">(</span><span class="n">args</span><span class="o">.</span><span class="n">sim_device</span><span class="o">.</span><span class="n">split</span><span class="p">(</span><span class="s2">&quot;:&quot;</span><span class="p">)[</span><span class="mi">1</span><span class="p">])</span>
+        <span class="n">sim_params</span><span class="o">.</span><span class="n">use_gpu_pipeline</span> <span class="o">=</span> <span class="kc">True</span>
+        <span class="n">sim_params</span><span class="o">.</span><span class="n">physx</span><span class="o">.</span><span class="n">use_gpu</span> <span class="o">=</span> <span class="kc">True</span>
+    <span class="k">else</span><span class="p">:</span>
+        <span class="n">sim_params</span><span class="o">.</span><span class="n">use_gpu_pipeline</span> <span class="o">=</span> <span class="kc">False</span>
+        <span class="n">sim_params</span><span class="o">.</span><span class="n">physx</span><span class="o">.</span><span class="n">use_gpu</span> <span class="o">=</span> <span class="kc">False</span>
+
+    <span class="k">return</span> <span class="n">sim_params</span>
+</code></pre></div>
+
+<h2 id="7">7. 使用示例</h2>
+<h3 id="71">7.1 在训练脚本中使用</h3>
+<div class="codehilite"><pre><span></span><code><span class="c1"># train.py</span>
+<span class="kn">from</span> <span class="nn">legged_gym</span> <span class="kn">import</span> <span class="n">task_registry</span>
+
+<span class="k">def</span> <span class="nf">train</span><span class="p">(</span><span class="n">args</span><span class="p">):</span>
+    <span class="c1"># 创建环境</span>
+    <span class="n">env</span><span class="p">,</span> <span class="n">env_cfg</span> <span class="o">=</span> <span class="n">task_registry</span><span class="o">.</span><span class="n">make_env</span><span class="p">(</span>
+        <span class="n">name</span><span class="o">=</span><span class="n">args</span><span class="o">.</span><span class="n">task</span><span class="p">,</span>
+        <span class="n">args</span><span class="o">=</span><span class="n">args</span>
+    <span class="p">)</span>
+
+    <span class="c1"># 创建算法</span>
+    <span class="n">runner</span><span class="p">,</span> <span class="n">train_cfg</span> <span class="o">=</span> <span class="n">task_registry</span><span class="o">.</span><span class="n">make_alg_runner</span><span class="p">(</span>
+        <span class="n">env</span><span class="o">=</span><span class="n">env</span><span class="p">,</span>
+        <span class="n">name</span><span class="o">=</span><span class="n">args</span><span class="o">.</span><span class="n">task</span><span class="p">,</span>
+        <span class="n">args</span><span class="o">=</span><span class="n">args</span>
+    <span class="p">)</span>
+
+    <span class="c1"># 开始训练</span>
+    <span class="n">runner</span><span class="o">.</span><span class="n">learn</span><span class="p">(</span>
+        <span class="n">num_learning_iterations</span><span class="o">=</span><span class="n">train_cfg</span><span class="o">.</span><span class="n">runner</span><span class="o">.</span><span class="n">max_iterations</span>
+    <span class="p">)</span>
+</code></pre></div>
+
+<h3 id="72">7.2 在测试脚本中使用</h3>
+<div class="codehilite"><pre><span></span><code><span class="c1"># play.py</span>
+<span class="kn">from</span> <span class="nn">legged_gym</span> <span class="kn">import</span> <span class="n">task_registry</span>
+
+<span class="k">def</span> <span class="nf">play</span><span class="p">(</span><span class="n">args</span><span class="p">):</span>
+    <span class="c1"># 修改配置用于测试</span>
+    <span class="n">env_cfg</span> <span class="o">=</span> <span class="n">task_registry</span><span class="o">.</span><span class="n">get_cfg</span><span class="p">(</span><span class="n">args</span><span class="o">.</span><span class="n">task</span><span class="p">)</span>
+    <span class="n">env_cfg</span><span class="o">.</span><span class="n">env</span><span class="o">.</span><span class="n">num_envs</span> <span class="o">=</span> <span class="nb">min</span><span class="p">(</span><span class="n">env_cfg</span><span class="o">.</span><span class="n">env</span><span class="o">.</span><span class="n">num_envs</span><span class="p">,</span> <span class="mi">100</span><span class="p">)</span>
+    <span class="n">env_cfg</span><span class="o">.</span><span class="n">viewer</span><span class="o">.</span><span class="n">enable</span> <span class="o">=</span> <span class="kc">True</span>
+
+    <span class="c1"># 创建环境</span>
+    <span class="n">env</span><span class="p">,</span> <span class="n">_</span> <span class="o">=</span> <span class="n">task_registry</span><span class="o">.</span><span class="n">make_env</span><span class="p">(</span>
+        <span class="n">name</span><span class="o">=</span><span class="n">args</span><span class="o">.</span><span class="n">task</span><span class="p">,</span>
+        <span class="n">args</span><span class="o">=</span><span class="n">args</span><span class="p">,</span>
+        <span class="n">env_cfg</span><span class="o">=</span><span class="n">env_cfg</span>
+    <span class="p">)</span>
+
+    <span class="c1"># 加载模型</span>
+    <span class="n">runner</span><span class="p">,</span> <span class="n">_</span> <span class="o">=</span> <span class="n">task_registry</span><span class="o">.</span><span class="n">make_alg_runner</span><span class="p">(</span>
+        <span class="n">env</span><span class="o">=</span><span class="n">env</span><span class="p">,</span>
+        <span class="n">name</span><span class="o">=</span><span class="n">args</span><span class="o">.</span><span class="n">task</span><span class="p">,</span>
+        <span class="n">args</span><span class="o">=</span><span class="n">args</span>
+    <span class="p">)</span>
+
+    <span class="c1"># 运行策略</span>
+    <span class="n">policy</span> <span class="o">=</span> <span class="n">runner</span><span class="o">.</span><span class="n">get_inference_policy</span><span class="p">()</span>
+    <span class="c1"># ... 推理循环</span>
+</code></pre></div>
+
+<h2 id="8">8. 扩展任务注册器</h2>
+<h3 id="81">8.1 添加新机器人</h3>
+<div class="codehilite"><pre><span></span><code><span class="c1"># 1. 创建新机器人环境类</span>
+<span class="k">class</span> <span class="nc">NewRobot</span><span class="p">(</span><span class="n">LeggedRobot</span><span class="p">):</span>
+    <span class="k">def</span> <span class="fm">__init__</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">cfg</span><span class="p">,</span> <span class="o">...</span><span class="p">):</span>
+        <span class="nb">super</span><span class="p">()</span><span class="o">.</span><span class="fm">__init__</span><span class="p">(</span><span class="n">cfg</span><span class="p">,</span> <span class="o">...</span><span class="p">)</span>
+        <span class="c1"># 自定义初始化</span>
+
+<span class="c1"># 2. 创建配置类</span>
+<span class="k">class</span> <span class="nc">NewRobotCfg</span><span class="p">(</span><span class="n">LeggedRobotCfg</span><span class="p">):</span>
+    <span class="k">class</span> <span class="nc">env</span><span class="p">(</span><span class="n">LeggedRobotCfg</span><span class="o">.</span><span class="n">env</span><span class="p">):</span>
+        <span class="n">num_observations</span> <span class="o">=</span> <span class="mi">48</span>
+        <span class="n">num_actions</span> <span class="o">=</span> <span class="mi">18</span>
+
+<span class="k">class</span> <span class="nc">NewRobotCfgPPO</span><span class="p">(</span><span class="n">LeggedRobotCfgPPO</span><span class="p">):</span>
+    <span class="k">class</span> <span class="nc">algorithm</span><span class="p">(</span><span class="n">LeggedRobotCfgPPO</span><span class="o">.</span><span class="n">algorithm</span><span class="p">):</span>
+        <span class="n">learning_rate</span> <span class="o">=</span> <span class="mf">5e-4</span>
+
+<span class="c1"># 3. 注册任务</span>
+<span class="n">task_registry</span><span class="o">.</span><span class="n">register</span><span class="p">(</span>
+    <span class="n">name</span><span class="o">=</span><span class="s2">&quot;new_robot&quot;</span><span class="p">,</span>
+    <span class="n">task_class</span><span class="o">=</span><span class="n">NewRobot</span><span class="p">,</span>
+    <span class="n">env_cfg</span><span class="o">=</span><span class="n">NewRobotCfg</span><span class="p">(),</span>
+    <span class="n">train_cfg</span><span class="o">=</span><span class="n">NewRobotCfgPPO</span><span class="p">()</span>
+<span class="p">)</span>
+</code></pre></div>
+
+<h3 id="82">8.2 自定义注册器</h3>
+<div class="codehilite"><pre><span></span><code><span class="k">class</span> <span class="nc">CustomTaskRegistry</span><span class="p">(</span><span class="n">TaskRegistry</span><span class="p">):</span>
+<span class="w">    </span><span class="sd">&quot;&quot;&quot;扩展的任务注册器&quot;&quot;&quot;</span>
+
+    <span class="k">def</span> <span class="nf">register_with_variants</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">name</span><span class="p">,</span> <span class="n">task_class</span><span class="p">,</span> <span class="n">variants</span><span class="p">):</span>
+<span class="w">        </span><span class="sd">&quot;&quot;&quot;注册多个变体&quot;&quot;&quot;</span>
+        <span class="k">for</span> <span class="n">variant_name</span><span class="p">,</span> <span class="p">(</span><span class="n">env_cfg</span><span class="p">,</span> <span class="n">train_cfg</span><span class="p">)</span> <span class="ow">in</span> <span class="n">variants</span><span class="o">.</span><span class="n">items</span><span class="p">():</span>
+            <span class="n">full_name</span> <span class="o">=</span> <span class="sa">f</span><span class="s2">&quot;</span><span class="si">{</span><span class="n">name</span><span class="si">}</span><span class="s2">_</span><span class="si">{</span><span class="n">variant_name</span><span class="si">}</span><span class="s2">&quot;</span>
+            <span class="bp">self</span><span class="o">.</span><span class="n">register</span><span class="p">(</span><span class="n">full_name</span><span class="p">,</span> <span class="n">task_class</span><span class="p">,</span> <span class="n">env_cfg</span><span class="p">,</span> <span class="n">train_cfg</span><span class="p">)</span>
+
+    <span class="k">def</span> <span class="nf">get_all_tasks</span><span class="p">(</span><span class="bp">self</span><span class="p">):</span>
+<span class="w">        </span><span class="sd">&quot;&quot;&quot;获取所有注册的任务&quot;&quot;&quot;</span>
+        <span class="k">return</span> <span class="nb">list</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">task_classes</span><span class="o">.</span><span class="n">keys</span><span class="p">())</span>
+
+    <span class="k">def</span> <span class="nf">validate_task</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">name</span><span class="p">):</span>
+<span class="w">        </span><span class="sd">&quot;&quot;&quot;验证任务是否已注册&quot;&quot;&quot;</span>
+        <span class="k">if</span> <span class="n">name</span> <span class="ow">not</span> <span class="ow">in</span> <span class="bp">self</span><span class="o">.</span><span class="n">task_classes</span><span class="p">:</span>
+            <span class="n">available</span> <span class="o">=</span> <span class="s1">&#39;, &#39;</span><span class="o">.</span><span class="n">join</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">get_all_tasks</span><span class="p">())</span>
+            <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="sa">f</span><span class="s2">&quot;Task </span><span class="si">{</span><span class="n">name</span><span class="si">}</span><span class="s2"> not found. Available: </span><span class="si">{</span><span class="n">available</span><span class="si">}</span><span class="s2">&quot;</span><span class="p">)</span>
+</code></pre></div>
+
+<h2 id="9">9. 设计模式分析</h2>
+<h3 id="91">9.1 单例模式</h3>
+<div class="codehilite"><pre><span></span><code><span class="c1"># 全局单例实例</span>
+<span class="n">task_registry</span> <span class="o">=</span> <span class="n">TaskRegistry</span><span class="p">()</span>
+
+<span class="c1"># 确保只有一个注册器实例</span>
+<span class="k">def</span> <span class="nf">get_task_registry</span><span class="p">():</span>
+<span class="w">    </span><span class="sd">&quot;&quot;&quot;获取全局任务注册器&quot;&quot;&quot;</span>
+    <span class="k">global</span> <span class="n">task_registry</span>
+    <span class="k">if</span> <span class="n">task_registry</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
+        <span class="n">task_registry</span> <span class="o">=</span> <span class="n">TaskRegistry</span><span class="p">()</span>
+    <span class="k">return</span> <span class="n">task_registry</span>
+</code></pre></div>
+
+<h3 id="92">9.2 工厂模式</h3>
+<div class="codehilite"><pre><span></span><code><span class="k">class</span> <span class="nc">TaskFactory</span><span class="p">:</span>
+<span class="w">    </span><span class="sd">&quot;&quot;&quot;任务工厂&quot;&quot;&quot;</span>
+
+    <span class="nd">@staticmethod</span>
+    <span class="k">def</span> <span class="nf">create_task</span><span class="p">(</span><span class="n">task_type</span><span class="p">,</span> <span class="o">**</span><span class="n">kwargs</span><span class="p">):</span>
+<span class="w">        </span><span class="sd">&quot;&quot;&quot;根据类型创建任务&quot;&quot;&quot;</span>
+        <span class="k">if</span> <span class="n">task_type</span> <span class="o">==</span> <span class="s2">&quot;locomotion&quot;</span><span class="p">:</span>
+            <span class="k">return</span> <span class="n">create_locomotion_task</span><span class="p">(</span><span class="o">**</span><span class="n">kwargs</span><span class="p">)</span>
+        <span class="k">elif</span> <span class="n">task_type</span> <span class="o">==</span> <span class="s2">&quot;manipulation&quot;</span><span class="p">:</span>
+            <span class="k">return</span> <span class="n">create_manipulation_task</span><span class="p">(</span><span class="o">**</span><span class="n">kwargs</span><span class="p">)</span>
+        <span class="k">else</span><span class="p">:</span>
+            <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="sa">f</span><span class="s2">&quot;Unknown task type: </span><span class="si">{</span><span class="n">task_type</span><span class="si">}</span><span class="s2">&quot;</span><span class="p">)</span>
+</code></pre></div>
+
+<h3 id="93">9.3 注册表模式</h3>
+<div class="codehilite"><pre><span></span><code>注册表模式优势
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+1. 解耦: 任务定义与使用分离
+2. 扩展性: 轻松添加新任务
+3. 配置管理: 集中管理所有配置
+4. 延迟加载: 按需创建实例
+5. 统一接口: 一致的创建方式
+</code></pre></div>
+
+<h2 id="10">10. 最佳实践</h2>
+<h3 id="101">10.1 任务命名规范</h3>
+<div class="codehilite"><pre><span></span><code><span class="c1"># 良好的命名</span>
+<span class="s2">&quot;g1&quot;</span>          <span class="c1"># 简洁的机器人名称</span>
+<span class="s2">&quot;g1_rough&quot;</span>    <span class="c1"># 机器人+地形类型</span>
+<span class="s2">&quot;g1_v2&quot;</span>       <span class="c1"># 机器人+版本</span>
+
+<span class="c1"># 避免的命名</span>
+<span class="s2">&quot;test&quot;</span>        <span class="c1"># 太通用</span>
+<span class="s2">&quot;my_robot&quot;</span>    <span class="c1"># 不描述性</span>
+<span class="s2">&quot;robot_1&quot;</span>     <span class="c1"># 使用数字不清晰</span>
+</code></pre></div>
+
+<h3 id="102">10.2 配置组织</h3>
+<div class="codehilite"><pre><span></span><code><span class="c1"># 基础配置 + 变体</span>
+<span class="k">class</span> <span class="nc">G1BaseCfg</span><span class="p">(</span><span class="n">LeggedRobotCfg</span><span class="p">):</span>
+<span class="w">    </span><span class="sd">&quot;&quot;&quot;G1基础配置&quot;&quot;&quot;</span>
+    <span class="k">pass</span>
+
+<span class="k">class</span> <span class="nc">G1FlatCfg</span><span class="p">(</span><span class="n">G1BaseCfg</span><span class="p">):</span>
+<span class="w">    </span><span class="sd">&quot;&quot;&quot;平地配置&quot;&quot;&quot;</span>
+    <span class="k">class</span> <span class="nc">terrain</span><span class="p">(</span><span class="n">G1BaseCfg</span><span class="o">.</span><span class="n">terrain</span><span class="p">):</span>
+        <span class="n">terrain_type</span> <span class="o">=</span> <span class="s1">&#39;plane&#39;</span>
+
+<span class="k">class</span> <span class="nc">G1RoughCfg</span><span class="p">(</span><span class="n">G1BaseCfg</span><span class="p">):</span>
+<span class="w">    </span><span class="sd">&quot;&quot;&quot;复杂地形配置&quot;&quot;&quot;</span>
+    <span class="k">class</span> <span class="nc">terrain</span><span class="p">(</span><span class="n">G1BaseCfg</span><span class="o">.</span><span class="n">terrain</span><span class="p">):</span>
+        <span class="n">terrain_type</span> <span class="o">=</span> <span class="s1">&#39;trimesh&#39;</span>
+        <span class="n">curriculum</span> <span class="o">=</span> <span class="kc">True</span>
+</code></pre></div>
+
+<h3 id="103">10.3 错误处理</h3>
+<div class="codehilite"><pre><span></span><code><span class="k">def</span> <span class="nf">safe_make_env</span><span class="p">(</span><span class="n">name</span><span class="p">,</span> <span class="n">args</span><span class="p">):</span>
+<span class="w">    </span><span class="sd">&quot;&quot;&quot;安全的环境创建&quot;&quot;&quot;</span>
+    <span class="k">try</span><span class="p">:</span>
+        <span class="n">env</span><span class="p">,</span> <span class="n">cfg</span> <span class="o">=</span> <span class="n">task_registry</span><span class="o">.</span><span class="n">make_env</span><span class="p">(</span><span class="n">name</span><span class="p">,</span> <span class="n">args</span><span class="p">)</span>
+        <span class="k">return</span> <span class="n">env</span><span class="p">,</span> <span class="n">cfg</span>
+    <span class="k">except</span> <span class="ne">KeyError</span><span class="p">:</span>
+        <span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">&quot;Error: Task &#39;</span><span class="si">{</span><span class="n">name</span><span class="si">}</span><span class="s2">&#39; not registered&quot;</span><span class="p">)</span>
+        <span class="nb">print</span><span class="p">(</span><span class="s2">&quot;Available tasks:&quot;</span><span class="p">,</span> <span class="n">task_registry</span><span class="o">.</span><span class="n">get_all_tasks</span><span class="p">())</span>
+        <span class="k">raise</span>
+    <span class="k">except</span> <span class="ne">Exception</span> <span class="k">as</span> <span class="n">e</span><span class="p">:</span>
+        <span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">&quot;Error creating environment: </span><span class="si">{</span><span class="n">e</span><span class="si">}</span><span class="s2">&quot;</span><span class="p">)</span>
+        <span class="k">raise</span>
+</code></pre></div>
+
+<h2 id="11">11. 总结</h2>
+<p>TaskRegistry 是整个项目的核心组件，它：</p>
+<ol>
+<li><strong>提供了统一的任务管理</strong> - 所有环境通过注册器创建</li>
+<li><strong>实现了配置的集中管理</strong> - 统一处理配置加载和更新</li>
+<li><strong>支持灵活的扩展</strong> - 轻松添加新的机器人和任务</li>
+<li><strong>管理训练流程</strong> - 处理日志、模型加载等</li>
+<li><strong>保证了代码的模块化</strong> - 环境、配置、算法完全解耦</li>
+</ol>
+<p>这种设计使得整个系统具有良好的可维护性和可扩展性，是大型强化学习项目的典范设计。</p>
+            </article>
+            
+            <nav class="page-nav"><a href="04_deploy_real.html" class="nav-link prev">← Deploy_real.py 实物部署脚本详细分析</a><a href="legged_robot.html" class="nav-link next">LeggedRobot 类详细分析文档 →</a></nav>
+        </main>
+    </div>
+</body>
+</html>

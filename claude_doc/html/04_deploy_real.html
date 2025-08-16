@@ -1,0 +1,604 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <base href="./">
+    <title>Deploy_real.py 实物部署脚本详细分析</title>
+    <link rel="stylesheet" href="assets/style.css">
+    <link rel="stylesheet" href="assets/highlight.css">
+    <script src="assets/script.js" defer></script>
+    <script id="MathJax-script" async src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
+    <script>
+        window.MathJax = {
+            tex: {
+                inlineMath: [['$', '$']],
+                displayMath: [['$$', '$$']],
+                processEscapes: false,
+                packages: {'[+]': ['noerrors', 'ams']}
+            },
+            options: {
+                ignoreHtmlClass: 'tex2jax_ignore',
+                processHtmlClass: 'tex2jax_process'
+            },
+            loader: {
+                load: ['[tex]/noerrors', '[tex]/ams']
+            }
+        };
+    </script>
+</head>
+<body>
+    <div class="container">
+        <nav id="sidebar" class="sidebar">
+            <div class="sidebar-header">
+                <h3>目录</h3>
+                <button id="sidebar-toggle" class="sidebar-toggle">
+                    <span></span>
+                    <span></span>
+                    <span></span>
+                </button>
+            </div>
+            <div class="sidebar-search">
+                <input type="text" id="sidebar-search-input" placeholder="搜索..." autocomplete="off">
+            </div>
+            <div id="tree-container">
+                <ul class="nav-list"><li class=""><a href="00_overview.html">Unitree RL Gym 项目总览</a></li><li class=""><a href="01_legged_robot.html">LeggedRobot 类详细分析</a></li><li class=""><a href="02_train.html">Train.py 训练脚本详细分析</a></li><li class=""><a href="03_legged_robot_config.html">LeggedRobotCfg 配置系统详细分析</a></li><li class="active"><a href="04_deploy_real.html">Deploy_real.py 实物部署脚本详细分析</a></li><li class=""><a href="05_task_registry.html">TaskRegistry 任务注册器详细分析</a></li><li class=""><a href="legged_robot.html">LeggedRobot 类详细分析文档</a></li></ul>
+            </div>
+        </nav>
+        
+        <main class="content">
+            <article>
+                <h1 id="deploy_realpy">Deploy_real.py 实物部署脚本详细分析</h1>
+<h2 id="1">1. 文件概述</h2>
+<p><strong>文件路径</strong>: <code>deploy/deploy_real/deploy_real.py</code></p>
+<p><strong>作用</strong>: 这是将训练好的强化学习策略部署到真实Unitree机器人的核心脚本。它负责：</p>
+<ul>
+<li>加载训练好的神经网络模型</li>
+<li>与真实机器人建立通信</li>
+<li>实时运行控制循环</li>
+<li>处理传感器数据和发送控制命令</li>
+</ul>
+<h2 id="2">2. 系统架构</h2>
+<div class="codehilite"><pre><span></span><code>实物部署系统架构
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+    ┌─────────────────┐
+    │  神经网络策略    │ (TorchScript模型)
+    └────────┬────────┘
+             │ 推理
+    ┌────────▼────────┐
+    │   Controller    │ (控制器类)
+    │  ├─ 观测构建    │
+    │  ├─ 策略推理    │
+    │  └─ PD控制     │
+    └────────┬────────┘
+             │ 控制命令
+    ┌────────▼────────┐
+    │  Unitree SDK2   │ (通信接口)
+    │  ├─ DDS通信     │
+    │  └─ 低层协议    │
+    └────────┬────────┘
+             │ UDP/以太网
+    ┌────────▼────────┐
+    │   真实机器人     │
+    │  ├─ 电机控制    │
+    │  └─ 传感器     │
+    └─────────────────┘
+</code></pre></div>
+
+<h2 id="3">3. 核心类和方法</h2>
+<h3 id="31-controller">3.1 Controller类</h3>
+<div class="codehilite"><pre><span></span><code><span class="k">class</span> <span class="nc">Controller</span><span class="p">:</span>
+<span class="w">    </span><span class="sd">&quot;&quot;&quot;实物机器人控制器</span>
+
+<span class="sd">    负责:</span>
+
+<span class="sd">    - 加载和运行策略网络</span>
+<span class="sd">    - 构建观测向量</span>
+<span class="sd">    - 计算控制命令</span>
+<span class="sd">    - 与机器人通信</span>
+<span class="sd">    &quot;&quot;&quot;</span>
+
+    <span class="k">def</span> <span class="fm">__init__</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">config_file</span><span class="p">,</span> <span class="n">net_interface</span><span class="p">):</span>
+        <span class="c1"># 加载配置</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">config</span> <span class="o">=</span> <span class="n">Config</span><span class="p">(</span><span class="n">config_file</span><span class="p">)</span>
+
+        <span class="c1"># 加载策略网络</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">policy</span> <span class="o">=</span> <span class="n">torch</span><span class="o">.</span><span class="n">jit</span><span class="o">.</span><span class="n">load</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">config</span><span class="o">.</span><span class="n">policy_path</span><span class="p">)</span>
+
+        <span class="c1"># 初始化通信</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">_init_communication</span><span class="p">(</span><span class="n">net_interface</span><span class="p">)</span>
+
+        <span class="c1"># 初始化状态缓冲区</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">_init_buffers</span><span class="p">()</span>
+</code></pre></div>
+
+<h3 id="32">3.2 通信初始化</h3>
+<div class="codehilite"><pre><span></span><code><span class="k">def</span> <span class="nf">_init_communication</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">net_interface</span><span class="p">):</span>
+<span class="w">    </span><span class="sd">&quot;&quot;&quot;初始化与机器人的通信</span>
+
+<span class="sd">    使用Unitree SDK2的DDS通信机制</span>
+<span class="sd">    &quot;&quot;&quot;</span>
+    <span class="c1"># 初始化DDS节点</span>
+    <span class="bp">self</span><span class="o">.</span><span class="n">node</span> <span class="o">=</span> <span class="n">dds</span><span class="o">.</span><span class="n">Node</span><span class="p">()</span>
+
+    <span class="c1"># 创建发布器 (发送控制命令)</span>
+    <span class="bp">self</span><span class="o">.</span><span class="n">cmd_publisher</span> <span class="o">=</span> <span class="n">ChannelPublisher</span><span class="p">(</span>
+        <span class="s2">&quot;rt/lowcmd&quot;</span><span class="p">,</span>           <span class="c1"># 低层命令通道</span>
+        <span class="n">LowCmd</span>                 <span class="c1"># 命令消息类型</span>
+    <span class="p">)</span>
+
+    <span class="c1"># 创建订阅器 (接收机器人状态)</span>
+    <span class="bp">self</span><span class="o">.</span><span class="n">state_subscriber</span> <span class="o">=</span> <span class="n">ChannelSubscriber</span><span class="p">(</span>
+        <span class="s2">&quot;rt/lowstate&quot;</span><span class="p">,</span>         <span class="c1"># 低层状态通道</span>
+        <span class="n">LowState</span>               <span class="c1"># 状态消息类型</span>
+    <span class="p">)</span>
+
+    <span class="c1"># 等待连接建立</span>
+    <span class="bp">self</span><span class="o">.</span><span class="n">wait_for_low_state</span><span class="p">()</span>
+</code></pre></div>
+
+<p><strong>通信流程图</strong>:</p>
+<div class="codehilite"><pre><span></span><code>DDS通信架构
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+控制电脑                     机器人
+    │                          │
+    ├─ Publisher ──────────&gt;   ├─ Subscriber
+    │  (lowcmd)                │  (接收命令)
+    │                          │
+    ├─ Subscriber &lt;──────────  ├─ Publisher
+    │  (lowstate)              │  (发送状态)
+    │                          │
+
+通信频率: 500Hz (2ms周期)
+网络要求: 低延迟以太网连接
+</code></pre></div>
+
+<h3 id="33">3.3 主控制循环</h3>
+<div class="codehilite"><pre><span></span><code><span class="k">def</span> <span class="nf">run</span><span class="p">(</span><span class="bp">self</span><span class="p">):</span>
+<span class="w">    </span><span class="sd">&quot;&quot;&quot;主控制循环</span>
+
+<span class="sd">    实时运行，频率通常为50-100Hz</span>
+<span class="sd">    &quot;&quot;&quot;</span>
+    <span class="c1"># 1. 初始化阶段</span>
+    <span class="bp">self</span><span class="o">.</span><span class="n">zero_torque_state</span><span class="p">()</span>      <span class="c1"># 零力矩模式</span>
+    <span class="bp">self</span><span class="o">.</span><span class="n">stand_up</span><span class="p">()</span>               <span class="c1"># 站立准备</span>
+
+    <span class="c1"># 2. 主循环</span>
+    <span class="k">while</span> <span class="ow">not</span> <span class="bp">self</span><span class="o">.</span><span class="n">stop_flag</span><span class="p">:</span>
+        <span class="n">loop_start</span> <span class="o">=</span> <span class="n">time</span><span class="o">.</span><span class="n">time</span><span class="p">()</span>
+
+        <span class="c1"># 获取机器人状态</span>
+        <span class="n">low_state</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">get_low_state</span><span class="p">()</span>
+
+        <span class="c1"># 构建观测向量</span>
+        <span class="n">obs</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">get_observations</span><span class="p">(</span><span class="n">low_state</span><span class="p">)</span>
+
+        <span class="c1"># 策略推理</span>
+        <span class="k">with</span> <span class="n">torch</span><span class="o">.</span><span class="n">no_grad</span><span class="p">():</span>
+            <span class="n">actions</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">policy</span><span class="p">(</span><span class="n">obs</span><span class="p">)</span>
+
+        <span class="c1"># 计算控制命令</span>
+        <span class="n">cmd</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">compute_control</span><span class="p">(</span><span class="n">actions</span><span class="p">,</span> <span class="n">low_state</span><span class="p">)</span>
+
+        <span class="c1"># 发送命令</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">send_cmd</span><span class="p">(</span><span class="n">cmd</span><span class="p">)</span>
+
+        <span class="c1"># 控制循环频率</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">wait_for_cycle</span><span class="p">(</span><span class="n">loop_start</span><span class="p">)</span>
+</code></pre></div>
+
+<h3 id="34">3.4 观测向量构建</h3>
+<div class="codehilite"><pre><span></span><code><span class="k">def</span> <span class="nf">get_observations</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">low_state</span><span class="p">):</span>
+<span class="w">    </span><span class="sd">&quot;&quot;&quot;从机器人状态构建观测向量</span>
+
+<span class="sd">    参数:</span>
+<span class="sd">        low_state: 机器人低层状态</span>
+
+<span class="sd">    返回:</span>
+<span class="sd">        obs: 神经网络输入向量 [1, num_obs]</span>
+<span class="sd">    &quot;&quot;&quot;</span>
+    <span class="n">obs</span> <span class="o">=</span> <span class="n">torch</span><span class="o">.</span><span class="n">zeros</span><span class="p">(</span><span class="mi">1</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">config</span><span class="o">.</span><span class="n">num_obs</span><span class="p">)</span>
+
+    <span class="c1"># 1. 命令 (3维)</span>
+    <span class="n">obs</span><span class="p">[</span><span class="mi">0</span><span class="p">,</span> <span class="mi">0</span><span class="p">:</span><span class="mi">3</span><span class="p">]</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">get_commands</span><span class="p">()</span>
+
+    <span class="c1"># 2. 重力投影 (3维)</span>
+    <span class="n">obs</span><span class="p">[</span><span class="mi">0</span><span class="p">,</span> <span class="mi">3</span><span class="p">:</span><span class="mi">6</span><span class="p">]</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">get_projected_gravity</span><span class="p">(</span><span class="n">low_state</span><span class="o">.</span><span class="n">imu</span><span class="p">)</span>
+
+    <span class="c1"># 3. 关节位置 (12维)</span>
+    <span class="n">obs</span><span class="p">[</span><span class="mi">0</span><span class="p">,</span> <span class="mi">6</span><span class="p">:</span><span class="mi">18</span><span class="p">]</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">get_dof_pos</span><span class="p">(</span><span class="n">low_state</span><span class="p">)</span> <span class="o">-</span> <span class="bp">self</span><span class="o">.</span><span class="n">config</span><span class="o">.</span><span class="n">default_dof_pos</span>
+
+    <span class="c1"># 4. 关节速度 (12维)</span>
+    <span class="n">obs</span><span class="p">[</span><span class="mi">0</span><span class="p">,</span> <span class="mi">18</span><span class="p">:</span><span class="mi">30</span><span class="p">]</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">get_dof_vel</span><span class="p">(</span><span class="n">low_state</span><span class="p">)</span>
+
+    <span class="c1"># 5. 上一步动作 (12维)</span>
+    <span class="n">obs</span><span class="p">[</span><span class="mi">0</span><span class="p">,</span> <span class="mi">30</span><span class="p">:</span><span class="mi">42</span><span class="p">]</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">last_actions</span>
+
+    <span class="k">return</span> <span class="n">obs</span>
+</code></pre></div>
+
+<p><strong>观测向量映射</strong>:</p>
+<div class="codehilite"><pre><span></span><code>观测向量构建 (G1为例)
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+仿真环境观测              →    实物机器人观测
+─────────────────────────────────────────────
+commands (仿真命令)       →    遥控器输入
+projected_gravity (仿真)  →    IMU重力投影
+dof_pos (仿真关节)       →    电机编码器位置
+dof_vel (仿真速度)       →    电机编码器速度
+previous_actions (历史)   →    缓存的上一步动作
+</code></pre></div>
+
+<h3 id="35">3.5 控制命令计算</h3>
+<div class="codehilite"><pre><span></span><code><span class="k">def</span> <span class="nf">compute_control</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">actions</span><span class="p">,</span> <span class="n">low_state</span><span class="p">):</span>
+<span class="w">    </span><span class="sd">&quot;&quot;&quot;计算电机控制命令</span>
+
+<span class="sd">    实现PD控制器:</span>
+<span class="sd">    τ = Kp * (θ_target - θ) + Kd * (ω_target - ω)</span>
+<span class="sd">    &quot;&quot;&quot;</span>
+    <span class="n">cmd</span> <span class="o">=</span> <span class="n">LowCmd</span><span class="p">()</span>
+
+    <span class="c1"># 动作缩放和偏置</span>
+    <span class="n">target_pos</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">config</span><span class="o">.</span><span class="n">default_dof_pos</span> <span class="o">+</span> <span class="n">actions</span> <span class="o">*</span> <span class="bp">self</span><span class="o">.</span><span class="n">config</span><span class="o">.</span><span class="n">action_scale</span>
+
+    <span class="k">for</span> <span class="n">i</span> <span class="ow">in</span> <span class="nb">range</span><span class="p">(</span><span class="mi">12</span><span class="p">):</span>  <span class="c1"># 12个关节</span>
+        <span class="c1"># PD控制</span>
+        <span class="n">cmd</span><span class="o">.</span><span class="n">motor_cmd</span><span class="p">[</span><span class="n">i</span><span class="p">]</span><span class="o">.</span><span class="n">q</span> <span class="o">=</span> <span class="n">target_pos</span><span class="p">[</span><span class="n">i</span><span class="p">]</span>      <span class="c1"># 目标位置</span>
+        <span class="n">cmd</span><span class="o">.</span><span class="n">motor_cmd</span><span class="p">[</span><span class="n">i</span><span class="p">]</span><span class="o">.</span><span class="n">dq</span> <span class="o">=</span> <span class="mf">0.0</span>               <span class="c1"># 目标速度</span>
+        <span class="n">cmd</span><span class="o">.</span><span class="n">motor_cmd</span><span class="p">[</span><span class="n">i</span><span class="p">]</span><span class="o">.</span><span class="n">kp</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">config</span><span class="o">.</span><span class="n">kp</span><span class="p">[</span><span class="n">i</span><span class="p">]</span> <span class="c1"># P增益</span>
+        <span class="n">cmd</span><span class="o">.</span><span class="n">motor_cmd</span><span class="p">[</span><span class="n">i</span><span class="p">]</span><span class="o">.</span><span class="n">kd</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">config</span><span class="o">.</span><span class="n">kd</span><span class="p">[</span><span class="n">i</span><span class="p">]</span> <span class="c1"># D增益</span>
+        <span class="n">cmd</span><span class="o">.</span><span class="n">motor_cmd</span><span class="p">[</span><span class="n">i</span><span class="p">]</span><span class="o">.</span><span class="n">tau</span> <span class="o">=</span> <span class="mf">0.0</span>              <span class="c1"># 前馈力矩</span>
+
+    <span class="k">return</span> <span class="n">cmd</span>
+</code></pre></div>
+
+<h3 id="36">3.6 安全机制</h3>
+<div class="codehilite"><pre><span></span><code><span class="k">def</span> <span class="nf">safety_check</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">cmd</span><span class="p">,</span> <span class="n">state</span><span class="p">):</span>
+<span class="w">    </span><span class="sd">&quot;&quot;&quot;安全检查和限制</span>
+
+<span class="sd">    防止危险动作损坏机器人</span>
+<span class="sd">    &quot;&quot;&quot;</span>
+    <span class="c1"># 1. 关节限位检查</span>
+    <span class="k">for</span> <span class="n">i</span> <span class="ow">in</span> <span class="nb">range</span><span class="p">(</span><span class="mi">12</span><span class="p">):</span>
+        <span class="n">cmd</span><span class="o">.</span><span class="n">motor_cmd</span><span class="p">[</span><span class="n">i</span><span class="p">]</span><span class="o">.</span><span class="n">q</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">clip</span><span class="p">(</span>
+            <span class="n">cmd</span><span class="o">.</span><span class="n">motor_cmd</span><span class="p">[</span><span class="n">i</span><span class="p">]</span><span class="o">.</span><span class="n">q</span><span class="p">,</span>
+            <span class="bp">self</span><span class="o">.</span><span class="n">config</span><span class="o">.</span><span class="n">dof_pos_limits</span><span class="p">[</span><span class="n">i</span><span class="p">,</span> <span class="mi">0</span><span class="p">],</span>
+            <span class="bp">self</span><span class="o">.</span><span class="n">config</span><span class="o">.</span><span class="n">dof_pos_limits</span><span class="p">[</span><span class="n">i</span><span class="p">,</span> <span class="mi">1</span><span class="p">]</span>
+        <span class="p">)</span>
+
+    <span class="c1"># 2. 力矩限制</span>
+    <span class="k">for</span> <span class="n">i</span> <span class="ow">in</span> <span class="nb">range</span><span class="p">(</span><span class="mi">12</span><span class="p">):</span>
+        <span class="n">tau</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">compute_torque</span><span class="p">(</span><span class="n">cmd</span><span class="o">.</span><span class="n">motor_cmd</span><span class="p">[</span><span class="n">i</span><span class="p">],</span> <span class="n">state</span><span class="o">.</span><span class="n">motor_state</span><span class="p">[</span><span class="n">i</span><span class="p">])</span>
+        <span class="k">if</span> <span class="nb">abs</span><span class="p">(</span><span class="n">tau</span><span class="p">)</span> <span class="o">&gt;</span> <span class="bp">self</span><span class="o">.</span><span class="n">config</span><span class="o">.</span><span class="n">torque_limits</span><span class="p">[</span><span class="n">i</span><span class="p">]:</span>
+            <span class="c1"># 降低增益避免过大力矩</span>
+            <span class="n">cmd</span><span class="o">.</span><span class="n">motor_cmd</span><span class="p">[</span><span class="n">i</span><span class="p">]</span><span class="o">.</span><span class="n">kp</span> <span class="o">*=</span> <span class="mf">0.5</span>
+            <span class="n">cmd</span><span class="o">.</span><span class="n">motor_cmd</span><span class="p">[</span><span class="n">i</span><span class="p">]</span><span class="o">.</span><span class="n">kd</span> <span class="o">*=</span> <span class="mf">0.5</span>
+
+    <span class="c1"># 3. 紧急停止</span>
+    <span class="k">if</span> <span class="bp">self</span><span class="o">.</span><span class="n">detect_fall</span><span class="p">(</span><span class="n">state</span><span class="p">):</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">emergency_stop</span><span class="p">()</span>
+
+    <span class="k">return</span> <span class="n">cmd</span>
+</code></pre></div>
+
+<h2 id="4">4. 配置系统</h2>
+<h3 id="41-yaml">4.1 配置文件结构 (YAML)</h3>
+<div class="codehilite"><pre><span></span><code><span class="c1"># g1.yaml 配置示例</span>
+<span class="nt">robot_name</span><span class="p">:</span><span class="w"> </span><span class="s">&quot;g1&quot;</span>
+<span class="nt">policy_path</span><span class="p">:</span><span class="w"> </span><span class="s">&quot;../../pre_train/g1/motion.pt&quot;</span>
+
+<span class="c1"># 观测维度</span>
+<span class="nt">num_obs</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">45</span>
+<span class="nt">num_actions</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">12</span>
+
+<span class="c1"># 控制参数</span>
+<span class="nt">control_dt</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">0.02</span><span class="w">  </span><span class="c1"># 50Hz</span>
+<span class="nt">action_scale</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">0.5</span>
+
+<span class="c1"># PD增益</span>
+<span class="nt">kp</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">[</span><span class="nv">50</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="nv">50</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="nv">80</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="nv">80</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="nv">40</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="nv">40</span><span class="p p-Indicator">,</span><span class="w">  </span><span class="c1"># 左腿</span>
+<span class="w">     </span><span class="nv">50</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="nv">50</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="nv">80</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="nv">80</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="nv">40</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="nv">40</span><span class="p p-Indicator">]</span><span class="w">  </span><span class="c1"># 右腿</span>
+
+<span class="nt">kd</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">[</span><span class="nv">1.0</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="nv">1.0</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="nv">2.0</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="nv">2.0</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="nv">1.0</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="nv">1.0</span><span class="p p-Indicator">,</span><span class="w">  </span><span class="c1"># 左腿</span>
+<span class="w">     </span><span class="nv">1.0</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="nv">1.0</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="nv">2.0</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="nv">2.0</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="nv">1.0</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="nv">1.0</span><span class="p p-Indicator">]</span><span class="w">  </span><span class="c1"># 右腿</span>
+
+<span class="c1"># 默认关节位置</span>
+<span class="nt">default_dof_pos</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">[</span><span class="nv">0.0</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="nv">0.0</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="nv">-0.5</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="nv">1.0</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="nv">-0.5</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="nv">0.0</span><span class="p p-Indicator">,</span><span class="w">  </span><span class="c1"># 左腿</span>
+<span class="w">                  </span><span class="nv">0.0</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="nv">0.0</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="nv">-0.5</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="nv">1.0</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="nv">-0.5</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="nv">0.0</span><span class="p p-Indicator">]</span><span class="w">  </span><span class="c1"># 右腿</span>
+
+<span class="c1"># 关节限位</span>
+<span class="nt">dof_pos_limits</span><span class="p">:</span>
+
+<span class="w">  </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="p p-Indicator">[</span><span class="nv">-0.8</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="nv">0.8</span><span class="p p-Indicator">]</span><span class="w">   </span><span class="c1"># hip_yaw</span>
+<span class="w">  </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="p p-Indicator">[</span><span class="nv">-0.4</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="nv">0.4</span><span class="p p-Indicator">]</span><span class="w">   </span><span class="c1"># hip_roll</span>
+<span class="w">  </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="p p-Indicator">[</span><span class="nv">-1.5</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="nv">0.5</span><span class="p p-Indicator">]</span><span class="w">   </span><span class="c1"># hip_pitch</span>
+<span class="w">  </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="p p-Indicator">[</span><span class="nv">0.0</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="nv">2.0</span><span class="p p-Indicator">]</span><span class="w">    </span><span class="c1"># knee</span>
+<span class="w">  </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="p p-Indicator">[</span><span class="nv">-0.8</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="nv">0.8</span><span class="p p-Indicator">]</span><span class="w">   </span><span class="c1"># ankle_pitch</span>
+<span class="w">  </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="p p-Indicator">[</span><span class="nv">-0.4</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="nv">0.4</span><span class="p p-Indicator">]</span><span class="w">   </span><span class="c1"># ankle_roll</span>
+</code></pre></div>
+
+<h3 id="42-config">4.2 Config类</h3>
+<div class="codehilite"><pre><span></span><code><span class="k">class</span> <span class="nc">Config</span><span class="p">:</span>
+<span class="w">    </span><span class="sd">&quot;&quot;&quot;配置加载和管理类&quot;&quot;&quot;</span>
+
+    <span class="k">def</span> <span class="fm">__init__</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">config_file</span><span class="p">):</span>
+        <span class="k">with</span> <span class="nb">open</span><span class="p">(</span><span class="n">config_file</span><span class="p">,</span> <span class="s1">&#39;r&#39;</span><span class="p">)</span> <span class="k">as</span> <span class="n">f</span><span class="p">:</span>
+            <span class="n">cfg</span> <span class="o">=</span> <span class="n">yaml</span><span class="o">.</span><span class="n">safe_load</span><span class="p">(</span><span class="n">f</span><span class="p">)</span>
+
+        <span class="c1"># 解析配置</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">robot_name</span> <span class="o">=</span> <span class="n">cfg</span><span class="p">[</span><span class="s1">&#39;robot_name&#39;</span><span class="p">]</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">policy_path</span> <span class="o">=</span> <span class="n">cfg</span><span class="p">[</span><span class="s1">&#39;policy_path&#39;</span><span class="p">]</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">num_obs</span> <span class="o">=</span> <span class="n">cfg</span><span class="p">[</span><span class="s1">&#39;num_obs&#39;</span><span class="p">]</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">num_actions</span> <span class="o">=</span> <span class="n">cfg</span><span class="p">[</span><span class="s1">&#39;num_actions&#39;</span><span class="p">]</span>
+
+        <span class="c1"># 控制参数</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">control_dt</span> <span class="o">=</span> <span class="n">cfg</span><span class="p">[</span><span class="s1">&#39;control_dt&#39;</span><span class="p">]</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">action_scale</span> <span class="o">=</span> <span class="n">cfg</span><span class="p">[</span><span class="s1">&#39;action_scale&#39;</span><span class="p">]</span>
+
+        <span class="c1"># PD增益</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">kp</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">array</span><span class="p">(</span><span class="n">cfg</span><span class="p">[</span><span class="s1">&#39;kp&#39;</span><span class="p">])</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">kd</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">array</span><span class="p">(</span><span class="n">cfg</span><span class="p">[</span><span class="s1">&#39;kd&#39;</span><span class="p">])</span>
+
+        <span class="c1"># 关节配置</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">default_dof_pos</span> <span class="o">=</span> <span class="n">torch</span><span class="o">.</span><span class="n">tensor</span><span class="p">(</span><span class="n">cfg</span><span class="p">[</span><span class="s1">&#39;default_dof_pos&#39;</span><span class="p">])</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">dof_pos_limits</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">array</span><span class="p">(</span><span class="n">cfg</span><span class="p">[</span><span class="s1">&#39;dof_pos_limits&#39;</span><span class="p">])</span>
+</code></pre></div>
+
+<h2 id="5">5. 遥控器集成</h2>
+<h3 id="51-remotecontroller">5.1 RemoteController类</h3>
+<div class="codehilite"><pre><span></span><code><span class="k">class</span> <span class="nc">RemoteController</span><span class="p">:</span>
+<span class="w">    </span><span class="sd">&quot;&quot;&quot;遥控器输入处理&quot;&quot;&quot;</span>
+
+    <span class="k">def</span> <span class="fm">__init__</span><span class="p">(</span><span class="bp">self</span><span class="p">):</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">joystick</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_init_joystick</span><span class="p">()</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">deadzone</span> <span class="o">=</span> <span class="mf">0.1</span>
+
+    <span class="k">def</span> <span class="nf">get_commands</span><span class="p">(</span><span class="bp">self</span><span class="p">):</span>
+<span class="w">        </span><span class="sd">&quot;&quot;&quot;获取速度命令</span>
+
+<span class="sd">        返回: [vx, vy, wz]</span>
+<span class="sd">        &quot;&quot;&quot;</span>
+        <span class="c1"># 读取摇杆输入</span>
+        <span class="n">left_x</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">joystick</span><span class="o">.</span><span class="n">get_axis</span><span class="p">(</span><span class="mi">0</span><span class="p">)</span>   <span class="c1"># 侧向</span>
+        <span class="n">left_y</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">joystick</span><span class="o">.</span><span class="n">get_axis</span><span class="p">(</span><span class="mi">1</span><span class="p">)</span>   <span class="c1"># 前进</span>
+        <span class="n">right_x</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">joystick</span><span class="o">.</span><span class="n">get_axis</span><span class="p">(</span><span class="mi">3</span><span class="p">)</span>  <span class="c1"># 转向</span>
+
+        <span class="c1"># 死区处理</span>
+        <span class="n">left_x</span> <span class="o">=</span> <span class="mi">0</span> <span class="k">if</span> <span class="nb">abs</span><span class="p">(</span><span class="n">left_x</span><span class="p">)</span> <span class="o">&lt;</span> <span class="bp">self</span><span class="o">.</span><span class="n">deadzone</span> <span class="k">else</span> <span class="n">left_x</span>
+        <span class="n">left_y</span> <span class="o">=</span> <span class="mi">0</span> <span class="k">if</span> <span class="nb">abs</span><span class="p">(</span><span class="n">left_y</span><span class="p">)</span> <span class="o">&lt;</span> <span class="bp">self</span><span class="o">.</span><span class="n">deadzone</span> <span class="k">else</span> <span class="n">left_y</span>
+        <span class="n">right_x</span> <span class="o">=</span> <span class="mi">0</span> <span class="k">if</span> <span class="nb">abs</span><span class="p">(</span><span class="n">right_x</span><span class="p">)</span> <span class="o">&lt;</span> <span class="bp">self</span><span class="o">.</span><span class="n">deadzone</span> <span class="k">else</span> <span class="n">right_x</span>
+
+        <span class="c1"># 映射到速度命令</span>
+        <span class="n">vx</span> <span class="o">=</span> <span class="o">-</span><span class="n">left_y</span> <span class="o">*</span> <span class="bp">self</span><span class="o">.</span><span class="n">max_lin_vel</span>  <span class="c1"># 前进速度</span>
+        <span class="n">vy</span> <span class="o">=</span> <span class="o">-</span><span class="n">left_x</span> <span class="o">*</span> <span class="bp">self</span><span class="o">.</span><span class="n">max_lin_vel</span>  <span class="c1"># 侧向速度</span>
+        <span class="n">wz</span> <span class="o">=</span> <span class="o">-</span><span class="n">right_x</span> <span class="o">*</span> <span class="bp">self</span><span class="o">.</span><span class="n">max_ang_vel</span> <span class="c1"># 转向速度</span>
+
+        <span class="k">return</span> <span class="n">torch</span><span class="o">.</span><span class="n">tensor</span><span class="p">([</span><span class="n">vx</span><span class="p">,</span> <span class="n">vy</span><span class="p">,</span> <span class="n">wz</span><span class="p">])</span>
+</code></pre></div>
+
+<p><strong>遥控器映射</strong>:</p>
+<div class="codehilite"><pre><span></span><code>遥控器按键映射
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+左摇杆:
+  ↑ 前进 (+vx)
+  ↓ 后退 (-vx)
+  ← 左移 (+vy)
+  → 右移 (-vy)
+
+右摇杆:
+  ← 左转 (+wz)
+  → 右转 (-wz)
+
+按键:
+  A: 站立/蹲下切换
+  B: 紧急停止
+  X: 开始/停止策略
+  Y: 切换步态模式
+</code></pre></div>
+
+<h2 id="6">6. 部署流程</h2>
+<h3 id="61">6.1 启动流程</h3>
+<div class="codehilite"><pre><span></span><code>部署启动流程
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+1. 硬件准备
+   ├─ 机器人进入调试模式
+   ├─ 连接以太网线
+   └─ 打开电源
+
+2. 网络配置
+   ├─ 设置静态IP (192.168.123.x)
+   └─ 测试连接 (ping机器人)
+
+3. 启动控制
+   python deploy_real.py eth0 g1.yaml
+
+4. 初始化序列
+   ├─ 加载策略网络
+   ├─ 建立DDS通信
+   ├─ 等待机器人状态
+   ├─ 零力矩准备
+   └─ 站立姿态
+
+5. 进入控制循环
+   └─ 50Hz实时控制
+</code></pre></div>
+
+<h3 id="62">6.2 命令行使用</h3>
+<div class="codehilite"><pre><span></span><code><span class="c1"># 基础部署命令</span>
+python<span class="w"> </span>deploy/deploy_real/deploy_real.py<span class="w"> </span><span class="o">{</span>网卡<span class="o">}</span><span class="w"> </span><span class="o">{</span>配置文件<span class="o">}</span>
+
+<span class="c1"># 示例：部署G1</span>
+python<span class="w"> </span>deploy/deploy_real/deploy_real.py<span class="w"> </span>enp3s0<span class="w"> </span>g1.yaml
+
+<span class="c1"># 示例：部署H1</span>
+python<span class="w"> </span>deploy/deploy_real/deploy_real.py<span class="w"> </span>eth0<span class="w"> </span>h1.yaml
+
+<span class="c1"># 调试模式</span>
+python<span class="w"> </span>deploy/deploy_real/deploy_real.py<span class="w"> </span>eth0<span class="w"> </span>g1.yaml<span class="w"> </span>--debug
+</code></pre></div>
+
+<h2 id="7">7. 性能优化</h2>
+<h3 id="71">7.1 实时性保证</h3>
+<div class="codehilite"><pre><span></span><code><span class="k">class</span> <span class="nc">RTScheduler</span><span class="p">:</span>
+<span class="w">    </span><span class="sd">&quot;&quot;&quot;实时调度器&quot;&quot;&quot;</span>
+
+    <span class="k">def</span> <span class="fm">__init__</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">frequency</span><span class="o">=</span><span class="mi">50</span><span class="p">):</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">period</span> <span class="o">=</span> <span class="mf">1.0</span> <span class="o">/</span> <span class="n">frequency</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">set_rt_priority</span><span class="p">()</span>
+
+    <span class="k">def</span> <span class="nf">set_rt_priority</span><span class="p">(</span><span class="bp">self</span><span class="p">):</span>
+<span class="w">        </span><span class="sd">&quot;&quot;&quot;设置实时优先级&quot;&quot;&quot;</span>
+        <span class="c1"># Linux实时调度</span>
+        <span class="n">os</span><span class="o">.</span><span class="n">sched_setscheduler</span><span class="p">(</span>
+            <span class="mi">0</span><span class="p">,</span>
+            <span class="n">os</span><span class="o">.</span><span class="n">SCHED_FIFO</span><span class="p">,</span>
+            <span class="n">os</span><span class="o">.</span><span class="n">sched_param</span><span class="p">(</span><span class="mi">90</span><span class="p">)</span>
+        <span class="p">)</span>
+
+    <span class="k">def</span> <span class="nf">wait_for_next_cycle</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">start_time</span><span class="p">):</span>
+<span class="w">        </span><span class="sd">&quot;&quot;&quot;精确周期控制&quot;&quot;&quot;</span>
+        <span class="n">elapsed</span> <span class="o">=</span> <span class="n">time</span><span class="o">.</span><span class="n">time</span><span class="p">()</span> <span class="o">-</span> <span class="n">start_time</span>
+        <span class="n">sleep_time</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">period</span> <span class="o">-</span> <span class="n">elapsed</span>
+
+        <span class="k">if</span> <span class="n">sleep_time</span> <span class="o">&gt;</span> <span class="mi">0</span><span class="p">:</span>
+            <span class="n">time</span><span class="o">.</span><span class="n">sleep</span><span class="p">(</span><span class="n">sleep_time</span><span class="p">)</span>
+        <span class="k">else</span><span class="p">:</span>
+            <span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">&quot;Warning: cycle overrun </span><span class="si">{</span><span class="o">-</span><span class="n">sleep_time</span><span class="si">:</span><span class="s2">.3f</span><span class="si">}</span><span class="s2">s&quot;</span><span class="p">)</span>
+</code></pre></div>
+
+<h3 id="72">7.2 延迟优化</h3>
+<div class="codehilite"><pre><span></span><code><span class="k">def</span> <span class="nf">optimize_latency</span><span class="p">(</span><span class="bp">self</span><span class="p">):</span>
+<span class="w">    </span><span class="sd">&quot;&quot;&quot;优化控制延迟&quot;&quot;&quot;</span>
+
+    <span class="c1"># 1. 禁用Python GC</span>
+    <span class="kn">import</span> <span class="nn">gc</span>
+    <span class="n">gc</span><span class="o">.</span><span class="n">disable</span><span class="p">()</span>
+
+    <span class="c1"># 2. CPU亲和性</span>
+    <span class="n">os</span><span class="o">.</span><span class="n">sched_setaffinity</span><span class="p">(</span><span class="mi">0</span><span class="p">,</span> <span class="p">{</span><span class="mi">0</span><span class="p">})</span>  <span class="c1"># 绑定到CPU0</span>
+
+    <span class="c1"># 3. 预分配内存</span>
+    <span class="bp">self</span><span class="o">.</span><span class="n">preallocate_buffers</span><span class="p">()</span>
+
+    <span class="c1"># 4. JIT预热</span>
+    <span class="bp">self</span><span class="o">.</span><span class="n">warmup_policy</span><span class="p">()</span>
+</code></pre></div>
+
+<h2 id="8">8. 故障诊断</h2>
+<h3 id="81">8.1 常见问题</h3>
+<div class="codehilite"><pre><span></span><code><span class="k">class</span> <span class="nc">Diagnostics</span><span class="p">:</span>
+<span class="w">    </span><span class="sd">&quot;&quot;&quot;故障诊断工具&quot;&quot;&quot;</span>
+
+    <span class="k">def</span> <span class="nf">check_communication</span><span class="p">(</span><span class="bp">self</span><span class="p">):</span>
+<span class="w">        </span><span class="sd">&quot;&quot;&quot;检查通信状态&quot;&quot;&quot;</span>
+        <span class="k">if</span> <span class="ow">not</span> <span class="bp">self</span><span class="o">.</span><span class="n">state_subscriber</span><span class="o">.</span><span class="n">has_data</span><span class="p">():</span>
+            <span class="nb">print</span><span class="p">(</span><span class="s2">&quot;Error: No data from robot&quot;</span><span class="p">)</span>
+            <span class="nb">print</span><span class="p">(</span><span class="s2">&quot;Check: 1. Network connection&quot;</span><span class="p">)</span>
+            <span class="nb">print</span><span class="p">(</span><span class="s2">&quot;      2. Robot power on&quot;</span><span class="p">)</span>
+            <span class="nb">print</span><span class="p">(</span><span class="s2">&quot;      3. Debug mode enabled&quot;</span><span class="p">)</span>
+            <span class="k">return</span> <span class="kc">False</span>
+        <span class="k">return</span> <span class="kc">True</span>
+
+    <span class="k">def</span> <span class="nf">check_policy</span><span class="p">(</span><span class="bp">self</span><span class="p">):</span>
+<span class="w">        </span><span class="sd">&quot;&quot;&quot;检查策略网络&quot;&quot;&quot;</span>
+        <span class="k">try</span><span class="p">:</span>
+            <span class="n">dummy_obs</span> <span class="o">=</span> <span class="n">torch</span><span class="o">.</span><span class="n">zeros</span><span class="p">(</span><span class="mi">1</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">num_obs</span><span class="p">)</span>
+            <span class="n">output</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">policy</span><span class="p">(</span><span class="n">dummy_obs</span><span class="p">)</span>
+            <span class="k">assert</span> <span class="n">output</span><span class="o">.</span><span class="n">shape</span> <span class="o">==</span> <span class="p">(</span><span class="mi">1</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">num_actions</span><span class="p">)</span>
+            <span class="k">return</span> <span class="kc">True</span>
+        <span class="k">except</span><span class="p">:</span>
+            <span class="nb">print</span><span class="p">(</span><span class="s2">&quot;Error: Policy network incompatible&quot;</span><span class="p">)</span>
+            <span class="k">return</span> <span class="kc">False</span>
+
+    <span class="k">def</span> <span class="nf">monitor_performance</span><span class="p">(</span><span class="bp">self</span><span class="p">):</span>
+<span class="w">        </span><span class="sd">&quot;&quot;&quot;性能监控&quot;&quot;&quot;</span>
+        <span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">&quot;Control frequency: </span><span class="si">{</span><span class="bp">self</span><span class="o">.</span><span class="n">actual_freq</span><span class="si">:</span><span class="s2">.1f</span><span class="si">}</span><span class="s2"> Hz&quot;</span><span class="p">)</span>
+        <span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">&quot;Policy inference: </span><span class="si">{</span><span class="bp">self</span><span class="o">.</span><span class="n">inference_time</span><span class="si">:</span><span class="s2">.2f</span><span class="si">}</span><span class="s2"> ms&quot;</span><span class="p">)</span>
+        <span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">&quot;Communication delay: </span><span class="si">{</span><span class="bp">self</span><span class="o">.</span><span class="n">comm_delay</span><span class="si">:</span><span class="s2">.2f</span><span class="si">}</span><span class="s2"> ms&quot;</span><span class="p">)</span>
+</code></pre></div>
+
+<h3 id="82">8.2 调试输出</h3>
+<div class="codehilite"><pre><span></span><code><span class="n">部署调试信息</span>
+<span class="err">━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━</span>
+
+<span class="o">[</span><span class="n">INFO</span><span class="o">]</span><span class="w"> </span><span class="n">Loading</span><span class="w"> </span><span class="n">policy</span><span class="w"> </span><span class="k">from</span><span class="err">:</span><span class="w"> </span><span class="p">..</span><span class="o">/</span><span class="p">..</span><span class="o">/</span><span class="n">pre_train</span><span class="o">/</span><span class="n">g1</span><span class="o">/</span><span class="n">motion</span><span class="p">.</span><span class="n">pt</span>
+<span class="o">[</span><span class="n">INFO</span><span class="o">]</span><span class="w"> </span><span class="n">Policy</span><span class="w"> </span><span class="n">loaded</span><span class="w"> </span><span class="n">successfully</span>
+<span class="o">[</span><span class="n">INFO</span><span class="o">]</span><span class="w"> </span><span class="n">Initializing</span><span class="w"> </span><span class="n">communication</span><span class="p">...</span>
+<span class="o">[</span><span class="n">INFO</span><span class="o">]</span><span class="w"> </span><span class="n">Waiting</span><span class="w"> </span><span class="k">for</span><span class="w"> </span><span class="n">robot</span><span class="w"> </span><span class="k">state</span><span class="p">...</span>
+<span class="o">[</span><span class="n">INFO</span><span class="o">]</span><span class="w"> </span><span class="n">Robot</span><span class="w"> </span><span class="n">connected</span><span class="err">!</span><span class="w"> </span><span class="nl">Model</span><span class="p">:</span><span class="w"> </span><span class="n">G1</span>
+<span class="o">[</span><span class="n">INFO</span><span class="o">]</span><span class="w"> </span><span class="n">Entering</span><span class="w"> </span><span class="n">zero</span><span class="w"> </span><span class="n">torque</span><span class="w"> </span><span class="n">mode</span><span class="p">...</span>
+<span class="o">[</span><span class="n">INFO</span><span class="o">]</span><span class="w"> </span><span class="n">Standing</span><span class="w"> </span><span class="n">up</span><span class="p">...</span>
+<span class="o">[</span><span class="n">INFO</span><span class="o">]</span><span class="w"> </span><span class="n">Control</span><span class="w"> </span><span class="n">loop</span><span class="w"> </span><span class="n">started</span><span class="w"> </span><span class="k">at</span><span class="w"> </span><span class="mf">50.0</span><span class="w"> </span><span class="n">Hz</span>
+
+<span class="o">[</span><span class="n">STATUS</span><span class="o">]</span><span class="w"> </span><span class="k">Cycle</span><span class="err">:</span><span class="w"> </span><span class="mi">1000</span>
+<span class="err">├─</span><span class="w"> </span><span class="nl">Frequency</span><span class="p">:</span><span class="w"> </span><span class="mf">49.8</span><span class="w"> </span><span class="n">Hz</span>
+<span class="err">├─</span><span class="w"> </span><span class="nl">Commands</span><span class="p">:</span><span class="w"> </span><span class="o">[</span><span class="n">0.5, 0.0, 0.0</span><span class="o">]</span>
+<span class="err">├─</span><span class="w"> </span><span class="n">Base</span><span class="w"> </span><span class="nl">height</span><span class="p">:</span><span class="w"> </span><span class="mf">0.52</span><span class="w"> </span><span class="n">m</span>
+<span class="err">├─</span><span class="w"> </span><span class="n">Base</span><span class="w"> </span><span class="nl">pitch</span><span class="p">:</span><span class="w"> </span><span class="mf">0.02</span><span class="w"> </span><span class="n">rad</span>
+<span class="err">└─</span><span class="w"> </span><span class="nf">Power</span><span class="err">:</span><span class="w"> </span><span class="mi">120</span><span class="w"> </span><span class="n">W</span>
+</code></pre></div>
+
+<h2 id="9">9. 安全措施</h2>
+<h3 id="91">9.1 紧急停止</h3>
+<div class="codehilite"><pre><span></span><code><span class="k">def</span> <span class="nf">emergency_stop</span><span class="p">(</span><span class="bp">self</span><span class="p">):</span>
+<span class="w">    </span><span class="sd">&quot;&quot;&quot;紧急停止程序&quot;&quot;&quot;</span>
+
+    <span class="nb">print</span><span class="p">(</span><span class="s2">&quot;EMERGENCY STOP TRIGGERED!&quot;</span><span class="p">)</span>
+
+    <span class="c1"># 1. 立即停止所有电机</span>
+    <span class="n">cmd</span> <span class="o">=</span> <span class="n">LowCmd</span><span class="p">()</span>
+    <span class="k">for</span> <span class="n">i</span> <span class="ow">in</span> <span class="nb">range</span><span class="p">(</span><span class="mi">12</span><span class="p">):</span>
+        <span class="n">cmd</span><span class="o">.</span><span class="n">motor_cmd</span><span class="p">[</span><span class="n">i</span><span class="p">]</span><span class="o">.</span><span class="n">kp</span> <span class="o">=</span> <span class="mi">0</span>
+        <span class="n">cmd</span><span class="o">.</span><span class="n">motor_cmd</span><span class="p">[</span><span class="n">i</span><span class="p">]</span><span class="o">.</span><span class="n">kd</span> <span class="o">=</span> <span class="mi">10</span>  <span class="c1"># 仅阻尼</span>
+        <span class="n">cmd</span><span class="o">.</span><span class="n">motor_cmd</span><span class="p">[</span><span class="n">i</span><span class="p">]</span><span class="o">.</span><span class="n">tau</span> <span class="o">=</span> <span class="mi">0</span>
+
+    <span class="c1"># 2. 发送停止命令</span>
+    <span class="k">for</span> <span class="n">_</span> <span class="ow">in</span> <span class="nb">range</span><span class="p">(</span><span class="mi">100</span><span class="p">):</span>  <span class="c1"># 确保命令到达</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">cmd_publisher</span><span class="o">.</span><span class="n">write</span><span class="p">(</span><span class="n">cmd</span><span class="p">)</span>
+        <span class="n">time</span><span class="o">.</span><span class="n">sleep</span><span class="p">(</span><span class="mf">0.001</span><span class="p">)</span>
+
+    <span class="c1"># 3. 退出程序</span>
+    <span class="n">sys</span><span class="o">.</span><span class="n">exit</span><span class="p">(</span><span class="mi">1</span><span class="p">)</span>
+</code></pre></div>
+
+<h3 id="92">9.2 碰撞检测</h3>
+<div class="codehilite"><pre><span></span><code><span class="k">def</span> <span class="nf">detect_collision</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">state</span><span class="p">):</span>
+<span class="w">    </span><span class="sd">&quot;&quot;&quot;碰撞检测&quot;&quot;&quot;</span>
+
+    <span class="c1"># 检测异常接触力</span>
+    <span class="k">for</span> <span class="n">i</span> <span class="ow">in</span> <span class="nb">range</span><span class="p">(</span><span class="mi">4</span><span class="p">):</span>  <span class="c1"># 4条腿</span>
+        <span class="n">contact_force</span> <span class="o">=</span> <span class="n">state</span><span class="o">.</span><span class="n">foot_force</span><span class="p">[</span><span class="n">i</span><span class="p">]</span>
+        <span class="k">if</span> <span class="n">contact_force</span> <span class="o">&gt;</span> <span class="bp">self</span><span class="o">.</span><span class="n">max_contact_force</span><span class="p">:</span>
+            <span class="k">return</span> <span class="kc">True</span>
+
+    <span class="c1"># 检测异常姿态</span>
+    <span class="n">pitch</span> <span class="o">=</span> <span class="n">state</span><span class="o">.</span><span class="n">imu</span><span class="o">.</span><span class="n">rpy</span><span class="p">[</span><span class="mi">1</span><span class="p">]</span>
+    <span class="n">roll</span> <span class="o">=</span> <span class="n">state</span><span class="o">.</span><span class="n">imu</span><span class="o">.</span><span class="n">rpy</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span>
+    <span class="k">if</span> <span class="nb">abs</span><span class="p">(</span><span class="n">pitch</span><span class="p">)</span> <span class="o">&gt;</span> <span class="mf">0.5</span> <span class="ow">or</span> <span class="nb">abs</span><span class="p">(</span><span class="n">roll</span><span class="p">)</span> <span class="o">&gt;</span> <span class="mf">0.5</span><span class="p">:</span>
+        <span class="k">return</span> <span class="kc">True</span>
+
+    <span class="k">return</span> <span class="kc">False</span>
+</code></pre></div>
+
+<h2 id="10">10. 总结</h2>
+<p>实物部署脚本是仿真到现实转换的关键组件，它：</p>
+<ol>
+<li><strong>实现了完整的部署流程</strong> - 从模型加载到实时控制</li>
+<li><strong>提供了可靠的通信机制</strong> - 基于DDS的低延迟通信</li>
+<li><strong>包含了安全保护</strong> - 多层次的安全检查和限制</li>
+<li><strong>支持实时控制</strong> - 50-100Hz的控制频率</li>
+<li><strong>易于调试和监控</strong> - 完善的诊断和日志系统</li>
+</ol>
+<p>这个脚本展示了如何将深度强化学习策略成功部署到真实机器人系统中，处理了实时性、安全性和可靠性等关键挑战。</p>
+            </article>
+            
+            <nav class="page-nav"><a href="03_legged_robot_config.html" class="nav-link prev">← LeggedRobotCfg 配置系统详细分析</a><a href="05_task_registry.html" class="nav-link next">TaskRegistry 任务注册器详细分析 →</a></nav>
+        </main>
+    </div>
+</body>
+</html>

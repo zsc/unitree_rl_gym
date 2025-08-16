@@ -1,0 +1,545 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <base href="./">
+    <title>LeggedRobotCfg 配置系统详细分析</title>
+    <link rel="stylesheet" href="assets/style.css">
+    <link rel="stylesheet" href="assets/highlight.css">
+    <script src="assets/script.js" defer></script>
+    <script id="MathJax-script" async src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
+    <script>
+        window.MathJax = {
+            tex: {
+                inlineMath: [['$', '$']],
+                displayMath: [['$$', '$$']],
+                processEscapes: false,
+                packages: {'[+]': ['noerrors', 'ams']}
+            },
+            options: {
+                ignoreHtmlClass: 'tex2jax_ignore',
+                processHtmlClass: 'tex2jax_process'
+            },
+            loader: {
+                load: ['[tex]/noerrors', '[tex]/ams']
+            }
+        };
+    </script>
+</head>
+<body>
+    <div class="container">
+        <nav id="sidebar" class="sidebar">
+            <div class="sidebar-header">
+                <h3>目录</h3>
+                <button id="sidebar-toggle" class="sidebar-toggle">
+                    <span></span>
+                    <span></span>
+                    <span></span>
+                </button>
+            </div>
+            <div class="sidebar-search">
+                <input type="text" id="sidebar-search-input" placeholder="搜索..." autocomplete="off">
+            </div>
+            <div id="tree-container">
+                <ul class="nav-list"><li class=""><a href="00_overview.html">Unitree RL Gym 项目总览</a></li><li class=""><a href="01_legged_robot.html">LeggedRobot 类详细分析</a></li><li class=""><a href="02_train.html">Train.py 训练脚本详细分析</a></li><li class="active"><a href="03_legged_robot_config.html">LeggedRobotCfg 配置系统详细分析</a></li><li class=""><a href="04_deploy_real.html">Deploy_real.py 实物部署脚本详细分析</a></li><li class=""><a href="05_task_registry.html">TaskRegistry 任务注册器详细分析</a></li><li class=""><a href="legged_robot.html">LeggedRobot 类详细分析文档</a></li></ul>
+            </div>
+        </nav>
+        
+        <main class="content">
+            <article>
+                <h1 id="leggedrobotcfg">LeggedRobotCfg 配置系统详细分析</h1>
+<h2 id="1">1. 文件概述</h2>
+<p><strong>文件路径</strong>: <code>legged_gym/envs/base/legged_robot_config.py</code></p>
+<p><strong>作用</strong>: 定义了整个强化学习系统的配置框架，采用嵌套类结构管理所有训练和环境参数。这是一个高度模块化的配置系统，支持继承和覆盖。</p>
+<h2 id="2">2. 配置架构</h2>
+<div class="codehilite"><pre><span></span><code>配置类层次结构
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+LeggedRobotCfg (基础配置类)
+    │
+    ├─ env          # 环境基础配置
+    ├─ terrain      # 地形配置
+    ├─ commands     # 命令配置
+    ├─ init_state   # 初始状态
+    ├─ control      # 控制参数
+    ├─ asset        # 资源配置
+    ├─ domain_rand  # 域随机化
+    ├─ rewards      # 奖励配置
+    ├─ normalization # 归一化配置
+    ├─ noise        # 噪声配置
+    ├─ viewer       # 可视化配置
+    └─ sim          # 仿真参数
+
+LeggedRobotCfgPPO (PPO算法配置)
+    │
+    ├─ seed         # 随机种子
+    ├─ runner       # 训练运行器配置
+    ├─ algorithm    # PPO算法参数
+    └─ policy       # 策略网络配置
+</code></pre></div>
+
+<h2 id="3">3. 核心配置类详解</h2>
+<h3 id="31-leggedrobotcfg">3.1 主配置类 LeggedRobotCfg</h3>
+<div class="codehilite"><pre><span></span><code><span class="k">class</span> <span class="nc">LeggedRobotCfg</span><span class="p">:</span>
+<span class="w">    </span><span class="sd">&quot;&quot;&quot;腿式机器人环境的主配置类&quot;&quot;&quot;</span>
+
+    <span class="k">class</span> <span class="nc">env</span><span class="p">:</span>
+<span class="w">        </span><span class="sd">&quot;&quot;&quot;环境基础配置&quot;&quot;&quot;</span>
+        <span class="n">num_envs</span> <span class="o">=</span> <span class="mi">4096</span>              <span class="c1"># 并行环境数量</span>
+        <span class="n">num_observations</span> <span class="o">=</span> <span class="mi">45</span>         <span class="c1"># 观测维度</span>
+        <span class="n">num_privileged_obs</span> <span class="o">=</span> <span class="kc">None</span>    <span class="c1"># 特权观测维度</span>
+        <span class="n">num_actions</span> <span class="o">=</span> <span class="mi">12</span>             <span class="c1"># 动作维度</span>
+        <span class="n">episode_length_s</span> <span class="o">=</span> <span class="mi">20</span>        <span class="c1"># 回合时长(秒)</span>
+</code></pre></div>
+
+<h3 id="32-env">3.2 环境配置 (env)</h3>
+<div class="codehilite"><pre><span></span><code><span class="k">class</span> <span class="nc">env</span><span class="p">:</span>
+<span class="w">    </span><span class="sd">&quot;&quot;&quot;环境核心参数&quot;&quot;&quot;</span>
+
+    <span class="c1"># 基础维度</span>
+    <span class="n">num_envs</span> <span class="o">=</span> <span class="mi">4096</span>                  <span class="c1"># 并行环境数(影响训练速度)</span>
+    <span class="n">num_observations</span> <span class="o">=</span> <span class="mi">45</span>            <span class="c1"># 观测空间维度</span>
+    <span class="n">num_privileged_obs</span> <span class="o">=</span> <span class="kc">None</span>        <span class="c1"># 特权观测(用于非对称训练)</span>
+    <span class="n">num_actions</span> <span class="o">=</span> <span class="mi">12</span>                 <span class="c1"># 动作空间维度</span>
+
+    <span class="c1"># 时间参数</span>
+    <span class="n">episode_length_s</span> <span class="o">=</span> <span class="mi">20</span>            <span class="c1"># 回合最大时长(秒)</span>
+
+    <span class="c1"># 环境设置</span>
+    <span class="n">env_spacing</span> <span class="o">=</span> <span class="mf">3.0</span>                <span class="c1"># 环境间距(米)</span>
+    <span class="n">send_timeouts</span> <span class="o">=</span> <span class="kc">True</span>             <span class="c1"># 是否发送超时信号</span>
+
+    <span class="c1"># 课程学习</span>
+    <span class="n">curriculum</span> <span class="o">=</span> <span class="kc">False</span>               <span class="c1"># 是否启用课程学习</span>
+</code></pre></div>
+
+<h3 id="33-terrain">3.3 地形配置 (terrain)</h3>
+<div class="codehilite"><pre><span></span><code><span class="k">class</span> <span class="nc">terrain</span><span class="p">:</span>
+<span class="w">    </span><span class="sd">&quot;&quot;&quot;地形生成配置&quot;&quot;&quot;</span>
+
+    <span class="c1"># 地形类型</span>
+    <span class="n">terrain_type</span> <span class="o">=</span> <span class="s1">&#39;plane&#39;</span>           <span class="c1"># &#39;plane&#39;, &#39;rough&#39;, &#39;trimesh&#39;</span>
+
+    <span class="c1"># 地形网格</span>
+    <span class="n">horizontal_scale</span> <span class="o">=</span> <span class="mf">0.1</span>           <span class="c1"># 水平分辨率(米/像素)</span>
+    <span class="n">vertical_scale</span> <span class="o">=</span> <span class="mf">0.005</span>           <span class="c1"># 垂直分辨率(米/强度)</span>
+    <span class="n">border_size</span> <span class="o">=</span> <span class="mi">25</span>                 <span class="c1"># 边界大小</span>
+
+    <span class="c1"># 课程参数</span>
+    <span class="n">curriculum</span> <span class="o">=</span> <span class="kc">True</span>                <span class="c1"># 地形课程学习</span>
+    <span class="n">num_rows</span> <span class="o">=</span> <span class="mi">10</span>                    <span class="c1"># 地形行数</span>
+    <span class="n">num_cols</span> <span class="o">=</span> <span class="mi">20</span>                    <span class="c1"># 地形列数</span>
+
+    <span class="c1"># 地形特征</span>
+    <span class="n">terrain_proportions</span> <span class="o">=</span> <span class="p">[</span><span class="mf">0.1</span><span class="p">,</span> <span class="mf">0.1</span><span class="p">,</span> <span class="mf">0.35</span><span class="p">,</span> <span class="mf">0.25</span><span class="p">,</span> <span class="mf">0.2</span><span class="p">]</span>
+    <span class="c1"># [平滑斜坡, 粗糙斜坡, 楼梯上, 楼梯下, 离散障碍]</span>
+
+    <span class="c1"># 地形难度范围</span>
+    <span class="n">slope_range</span> <span class="o">=</span> <span class="p">[</span><span class="mf">0.0</span><span class="p">,</span> <span class="mf">0.4</span><span class="p">]</span>         <span class="c1"># 斜坡角度范围(弧度)</span>
+    <span class="n">stair_width_range</span> <span class="o">=</span> <span class="p">[</span><span class="mf">0.22</span><span class="p">,</span> <span class="mf">0.30</span><span class="p">]</span> <span class="c1"># 楼梯宽度范围(米)</span>
+    <span class="n">stair_height_range</span> <span class="o">=</span> <span class="p">[</span><span class="mf">0.0</span><span class="p">,</span> <span class="mf">0.15</span><span class="p">]</span> <span class="c1"># 楼梯高度范围(米)</span>
+</code></pre></div>
+
+<p><strong>地形生成示意图</strong>:</p>
+<div class="codehilite"><pre><span></span><code>地形布局 (10行 x 20列)
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+难度递增 →
+┌─────┬─────┬─────┬─────┬─────┬─────┐
+│平地 │小坡 │楼梯 │粗糙 │障碍 │混合 │ ← 第1行(最简单)
+├─────┼─────┼─────┼─────┼─────┼─────┤
+│平地 │中坡 │楼梯 │粗糙 │障碍 │混合 │ ← 第2行
+├─────┼─────┼─────┼─────┼─────┼─────┤
+│ ... │ ... │ ... │ ... │ ... │ ... │
+├─────┼─────┼─────┼─────┼─────┼─────┤
+│陡坡 │陡坡 │高梯 │极糙 │密障 │混合 │ ← 第10行(最困难)
+└─────┴─────┴─────┴─────┴─────┴─────┘
+      ↑
+   地形类型变化
+</code></pre></div>
+
+<h3 id="34-commands">3.4 命令配置 (commands)</h3>
+<div class="codehilite"><pre><span></span><code><span class="k">class</span> <span class="nc">commands</span><span class="p">:</span>
+<span class="w">    </span><span class="sd">&quot;&quot;&quot;速度命令配置&quot;&quot;&quot;</span>
+
+    <span class="c1"># 命令维度</span>
+    <span class="n">num_commands</span> <span class="o">=</span> <span class="mi">3</span>                 <span class="c1"># [vx, vy, wz]</span>
+
+    <span class="c1"># 重采样设置</span>
+    <span class="n">resampling_time</span> <span class="o">=</span> <span class="mf">10.0</span>           <span class="c1"># 命令重采样间隔(秒)</span>
+
+    <span class="c1"># 命令范围</span>
+    <span class="k">class</span> <span class="nc">ranges</span><span class="p">:</span>
+        <span class="n">lin_vel_x</span> <span class="o">=</span> <span class="p">[</span><span class="o">-</span><span class="mf">1.0</span><span class="p">,</span> <span class="mf">1.0</span><span class="p">]</span>      <span class="c1"># 前进速度范围(m/s)</span>
+        <span class="n">lin_vel_y</span> <span class="o">=</span> <span class="p">[</span><span class="o">-</span><span class="mf">0.5</span><span class="p">,</span> <span class="mf">0.5</span><span class="p">]</span>      <span class="c1"># 侧向速度范围(m/s)</span>
+        <span class="n">ang_vel_yaw</span> <span class="o">=</span> <span class="p">[</span><span class="o">-</span><span class="mf">1.0</span><span class="p">,</span> <span class="mf">1.0</span><span class="p">]</span>    <span class="c1"># 转向速度范围(rad/s)</span>
+        <span class="n">heading</span> <span class="o">=</span> <span class="p">[</span><span class="o">-</span><span class="mf">3.14</span><span class="p">,</span> <span class="mf">3.14</span><span class="p">]</span>      <span class="c1"># 朝向范围(rad)</span>
+
+    <span class="c1"># 课程学习</span>
+    <span class="n">heading_command</span> <span class="o">=</span> <span class="kc">False</span>          <span class="c1"># 使用朝向命令</span>
+    <span class="n">curriculum</span> <span class="o">=</span> <span class="kc">False</span>               <span class="c1"># 命令课程学习</span>
+    <span class="n">max_curriculum</span> <span class="o">=</span> <span class="mf">1.0</span>             <span class="c1"># 最大课程难度</span>
+
+    <span class="c1"># 速度采样分布</span>
+    <span class="n">num_bins_lin_vel</span> <span class="o">=</span> <span class="mi">21</span>            <span class="c1"># 线速度离散化数量</span>
+    <span class="n">num_bins_ang_vel</span> <span class="o">=</span> <span class="mi">21</span>            <span class="c1"># 角速度离散化数量</span>
+</code></pre></div>
+
+<h3 id="35-control">3.5 控制配置 (control)</h3>
+<div class="codehilite"><pre><span></span><code><span class="k">class</span> <span class="nc">control</span><span class="p">:</span>
+<span class="w">    </span><span class="sd">&quot;&quot;&quot;控制器配置&quot;&quot;&quot;</span>
+
+    <span class="c1"># 控制类型</span>
+    <span class="n">control_type</span> <span class="o">=</span> <span class="s1">&#39;P&#39;</span>               <span class="c1"># &#39;P&#39;, &#39;V&#39;, &#39;T&#39;</span>
+
+    <span class="c1"># PD控制器参数</span>
+    <span class="n">stiffness</span> <span class="o">=</span> <span class="p">{</span>                    <span class="c1"># 关节刚度 (N*m/rad)</span>
+        <span class="s1">&#39;hip_yaw&#39;</span><span class="p">:</span> <span class="mi">50</span><span class="p">,</span>
+        <span class="s1">&#39;hip_roll&#39;</span><span class="p">:</span> <span class="mi">50</span><span class="p">,</span>
+        <span class="s1">&#39;hip_pitch&#39;</span><span class="p">:</span> <span class="mi">80</span><span class="p">,</span>
+        <span class="s1">&#39;knee&#39;</span><span class="p">:</span> <span class="mi">80</span><span class="p">,</span>
+        <span class="s1">&#39;ankle_pitch&#39;</span><span class="p">:</span> <span class="mi">40</span><span class="p">,</span>
+        <span class="s1">&#39;ankle_roll&#39;</span><span class="p">:</span> <span class="mi">40</span><span class="p">,</span>
+    <span class="p">}</span>
+
+    <span class="n">damping</span> <span class="o">=</span> <span class="p">{</span>                      <span class="c1"># 关节阻尼 (N*m*s/rad)</span>
+        <span class="s1">&#39;hip_yaw&#39;</span><span class="p">:</span> <span class="mf">1.0</span><span class="p">,</span>
+        <span class="s1">&#39;hip_roll&#39;</span><span class="p">:</span> <span class="mf">1.0</span><span class="p">,</span>
+        <span class="s1">&#39;hip_pitch&#39;</span><span class="p">:</span> <span class="mf">2.0</span><span class="p">,</span>
+        <span class="s1">&#39;knee&#39;</span><span class="p">:</span> <span class="mf">2.0</span><span class="p">,</span>
+        <span class="s1">&#39;ankle_pitch&#39;</span><span class="p">:</span> <span class="mf">1.0</span><span class="p">,</span>
+        <span class="s1">&#39;ankle_roll&#39;</span><span class="p">:</span> <span class="mf">1.0</span><span class="p">,</span>
+    <span class="p">}</span>
+
+    <span class="c1"># 动作缩放</span>
+    <span class="n">action_scale</span> <span class="o">=</span> <span class="mf">0.5</span>               <span class="c1"># 动作缩放因子</span>
+
+    <span class="c1"># 控制频率</span>
+    <span class="n">decimation</span> <span class="o">=</span> <span class="mi">4</span>                   <span class="c1"># 控制降频比</span>
+</code></pre></div>
+
+<p><strong>控制模式对比</strong>:</p>
+<div class="codehilite"><pre><span></span><code>控制模式说明
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+P控制 (位置控制):
+    action → target_pos → PD控制器 → torque
+    τ = Kp*(θ_target - θ) - Kd*θ̇
+
+V控制 (速度控制):
+    action → target_vel → P控制器 → torque
+    τ = Kp*(θ̇_target - θ̇)
+
+T控制 (力矩控制):
+    action → torque
+    τ = action * action_scale
+</code></pre></div>
+
+<h3 id="36-rewards">3.6 奖励配置 (rewards)</h3>
+<div class="codehilite"><pre><span></span><code><span class="k">class</span> <span class="nc">rewards</span><span class="p">:</span>
+<span class="w">    </span><span class="sd">&quot;&quot;&quot;奖励函数配置&quot;&quot;&quot;</span>
+
+    <span class="c1"># 奖励类型开关</span>
+    <span class="n">only_positive_rewards</span> <span class="o">=</span> <span class="kc">False</span>    <span class="c1"># 只使用正奖励</span>
+
+    <span class="c1"># 奖励缩放因子 (权重)</span>
+    <span class="k">class</span> <span class="nc">scales</span><span class="p">:</span>
+        <span class="c1"># 主要任务奖励</span>
+        <span class="n">lin_vel_xy</span> <span class="o">=</span> <span class="mf">1.0</span>             <span class="c1"># 跟踪线速度</span>
+        <span class="n">ang_vel_z</span> <span class="o">=</span> <span class="mf">0.5</span>              <span class="c1"># 跟踪角速度</span>
+
+        <span class="c1"># 步态奖励</span>
+        <span class="n">feet_air_time</span> <span class="o">=</span> <span class="mf">0.2</span>          <span class="c1"># 脚部滞空时间</span>
+        <span class="n">feet_contact</span> <span class="o">=</span> <span class="mf">0.1</span>           <span class="c1"># 接触模式</span>
+
+        <span class="c1"># 正则化惩罚</span>
+        <span class="n">orientation</span> <span class="o">=</span> <span class="o">-</span><span class="mf">1.0</span>           <span class="c1"># 姿态偏离</span>
+        <span class="n">dof_vel</span> <span class="o">=</span> <span class="o">-</span><span class="mf">0.01</span>              <span class="c1"># 关节速度</span>
+        <span class="n">dof_acc</span> <span class="o">=</span> <span class="o">-</span><span class="mf">2.5e-7</span>            <span class="c1"># 关节加速度</span>
+        <span class="n">torques</span> <span class="o">=</span> <span class="o">-</span><span class="mf">0.0001</span>            <span class="c1"># 力矩大小</span>
+        <span class="n">action_rate</span> <span class="o">=</span> <span class="o">-</span><span class="mf">0.01</span>          <span class="c1"># 动作变化率</span>
+
+        <span class="c1"># 碰撞惩罚</span>
+        <span class="n">collision</span> <span class="o">=</span> <span class="o">-</span><span class="mf">1.0</span>             <span class="c1"># 碰撞</span>
+        <span class="n">termination</span> <span class="o">=</span> <span class="o">-</span><span class="mf">10.0</span>          <span class="c1"># 提前终止</span>
+
+    <span class="c1"># 奖励参数</span>
+    <span class="n">tracking_sigma</span> <span class="o">=</span> <span class="mf">0.25</span>            <span class="c1"># 跟踪奖励的标准差</span>
+    <span class="n">soft_dof_pos_limit</span> <span class="o">=</span> <span class="mf">0.9</span>         <span class="c1"># 软关节限位</span>
+    <span class="n">soft_dof_vel_limit</span> <span class="o">=</span> <span class="mf">0.9</span>         <span class="c1"># 软速度限位</span>
+    <span class="n">soft_torque_limit</span> <span class="o">=</span> <span class="mf">0.9</span>          <span class="c1"># 软力矩限位</span>
+    <span class="n">max_contact_force</span> <span class="o">=</span> <span class="mf">100.0</span>        <span class="c1"># 最大接触力</span>
+</code></pre></div>
+
+<p><strong>奖励函数设计原则</strong>:</p>
+<div class="codehilite"><pre><span></span><code>奖励组成
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+总奖励 = Σ(奖励项 × 权重)
+
+┌──────────────────────────────────┐
+│        任务奖励 (正向)            │
+├──────────────────────────────────┤
+│ • 速度跟踪: exp(-|v_cmd - v|²)   │
+│ • 步态质量: 接触时序、滞空时间    │
+│ • 稳定性: 保持直立、平稳         │
+└──────────────────────────────────┘
+           +
+┌──────────────────────────────────┐
+│      正则化惩罚 (负向)            │
+├──────────────────────────────────┤
+│ • 能耗: 力矩、功率               │
+│ • 平滑性: 加速度、jerk           │
+│ • 安全: 碰撞、关节限位           │
+└──────────────────────────────────┘
+</code></pre></div>
+
+<h3 id="37-domain_rand">3.7 域随机化 (domain_rand)</h3>
+<div class="codehilite"><pre><span></span><code><span class="k">class</span> <span class="nc">domain_rand</span><span class="p">:</span>
+<span class="w">    </span><span class="sd">&quot;&quot;&quot;域随机化配置&quot;&quot;&quot;</span>
+
+    <span class="c1"># 随机化开关</span>
+    <span class="n">randomize_friction</span> <span class="o">=</span> <span class="kc">True</span>        <span class="c1"># 摩擦系数</span>
+    <span class="n">randomize_base_mass</span> <span class="o">=</span> <span class="kc">True</span>       <span class="c1"># 基座质量</span>
+    <span class="n">randomize_gains</span> <span class="o">=</span> <span class="kc">True</span>           <span class="c1"># PD增益</span>
+
+    <span class="c1"># 摩擦系数范围</span>
+    <span class="n">friction_range</span> <span class="o">=</span> <span class="p">[</span><span class="mf">0.5</span><span class="p">,</span> <span class="mf">1.25</span><span class="p">]</span>     <span class="c1"># 摩擦系数范围</span>
+
+    <span class="c1"># 质量扰动</span>
+    <span class="n">added_mass_range</span> <span class="o">=</span> <span class="p">[</span><span class="o">-</span><span class="mf">1.0</span><span class="p">,</span> <span class="mf">1.0</span><span class="p">]</span>   <span class="c1"># 附加质量范围(kg)</span>
+
+    <span class="c1"># PD增益扰动</span>
+    <span class="n">stiffness_multiplier_range</span> <span class="o">=</span> <span class="p">[</span><span class="mf">0.9</span><span class="p">,</span> <span class="mf">1.1</span><span class="p">]</span>  <span class="c1"># 刚度倍数</span>
+    <span class="n">damping_multiplier_range</span> <span class="o">=</span> <span class="p">[</span><span class="mf">0.9</span><span class="p">,</span> <span class="mf">1.1</span><span class="p">]</span>    <span class="c1"># 阻尼倍数</span>
+
+    <span class="c1"># 外部扰动</span>
+    <span class="n">push_robots</span> <span class="o">=</span> <span class="kc">True</span>               <span class="c1"># 随机推动机器人</span>
+    <span class="n">push_interval_s</span> <span class="o">=</span> <span class="mi">15</span>             <span class="c1"># 推动间隔(秒)</span>
+    <span class="n">max_push_vel_xy</span> <span class="o">=</span> <span class="mf">1.0</span>            <span class="c1"># 最大推动速度(m/s)</span>
+</code></pre></div>
+
+<h3 id="38-noise">3.8 噪声配置 (noise)</h3>
+<div class="codehilite"><pre><span></span><code><span class="k">class</span> <span class="nc">noise</span><span class="p">:</span>
+<span class="w">    </span><span class="sd">&quot;&quot;&quot;观测噪声配置&quot;&quot;&quot;</span>
+
+    <span class="n">add_noise</span> <span class="o">=</span> <span class="kc">True</span>                 <span class="c1"># 是否添加噪声</span>
+
+    <span class="c1"># 噪声水平</span>
+    <span class="k">class</span> <span class="nc">noise_scales</span><span class="p">:</span>
+        <span class="n">dof_pos</span> <span class="o">=</span> <span class="mf">0.01</span>               <span class="c1"># 关节位置噪声</span>
+        <span class="n">dof_vel</span> <span class="o">=</span> <span class="mf">1.5</span>                <span class="c1"># 关节速度噪声</span>
+        <span class="n">lin_vel</span> <span class="o">=</span> <span class="mf">0.1</span>                <span class="c1"># 线速度噪声</span>
+        <span class="n">ang_vel</span> <span class="o">=</span> <span class="mf">0.2</span>                <span class="c1"># 角速度噪声</span>
+        <span class="n">gravity</span> <span class="o">=</span> <span class="mf">0.05</span>               <span class="c1"># 重力方向噪声</span>
+        <span class="n">height</span> <span class="o">=</span> <span class="mf">0.10</span>                <span class="c1"># 高度测量噪声</span>
+</code></pre></div>
+
+<h2 id="4-ppo-leggedrobotcfgppo">4. PPO算法配置 (LeggedRobotCfgPPO)</h2>
+<h3 id="41">4.1 算法参数</h3>
+<div class="codehilite"><pre><span></span><code><span class="k">class</span> <span class="nc">algorithm</span><span class="p">:</span>
+<span class="w">    </span><span class="sd">&quot;&quot;&quot;PPO算法参数&quot;&quot;&quot;</span>
+
+    <span class="c1"># 损失函数</span>
+    <span class="n">value_loss_coef</span> <span class="o">=</span> <span class="mf">1.0</span>            <span class="c1"># 价值损失系数</span>
+    <span class="n">use_clipped_value_loss</span> <span class="o">=</span> <span class="kc">True</span>    <span class="c1"># 使用裁剪价值损失</span>
+
+    <span class="c1"># PPO裁剪</span>
+    <span class="n">clip_param</span> <span class="o">=</span> <span class="mf">0.2</span>                 <span class="c1"># PPO裁剪参数</span>
+
+    <span class="c1"># 熵正则化</span>
+    <span class="n">entropy_coef</span> <span class="o">=</span> <span class="mf">0.01</span>              <span class="c1"># 熵系数</span>
+
+    <span class="c1"># 优化器</span>
+    <span class="n">learning_rate</span> <span class="o">=</span> <span class="mf">1e-3</span>             <span class="c1"># 学习率</span>
+    <span class="n">schedule</span> <span class="o">=</span> <span class="s1">&#39;adaptive&#39;</span>            <span class="c1"># 学习率调度</span>
+
+    <span class="c1"># GAE参数</span>
+    <span class="n">gamma</span> <span class="o">=</span> <span class="mf">0.99</span>                     <span class="c1"># 折扣因子</span>
+    <span class="n">lam</span> <span class="o">=</span> <span class="mf">0.95</span>                       <span class="c1"># GAE-λ参数</span>
+
+    <span class="c1"># 训练参数</span>
+    <span class="n">num_epochs</span> <span class="o">=</span> <span class="mi">5</span>                   <span class="c1"># PPO更新轮数</span>
+    <span class="n">num_mini_batches</span> <span class="o">=</span> <span class="mi">4</span>             <span class="c1"># 小批量数量</span>
+    <span class="n">desired_kl</span> <span class="o">=</span> <span class="mf">0.01</span>                <span class="c1"># 目标KL散度</span>
+</code></pre></div>
+
+<h3 id="42">4.2 策略网络配置</h3>
+<div class="codehilite"><pre><span></span><code><span class="k">class</span> <span class="nc">policy</span><span class="p">:</span>
+<span class="w">    </span><span class="sd">&quot;&quot;&quot;策略网络架构&quot;&quot;&quot;</span>
+
+    <span class="c1"># 网络类型</span>
+    <span class="n">class_name</span> <span class="o">=</span> <span class="s1">&#39;ActorCritic&#39;</span>       <span class="c1"># 网络类名</span>
+
+    <span class="c1"># 初始化</span>
+    <span class="n">init_noise_std</span> <span class="o">=</span> <span class="mf">1.0</span>             <span class="c1"># 初始动作噪声</span>
+
+    <span class="c1"># 网络架构</span>
+    <span class="n">actor_hidden_dims</span> <span class="o">=</span> <span class="p">[</span><span class="mi">256</span><span class="p">,</span> <span class="mi">256</span><span class="p">,</span> <span class="mi">128</span><span class="p">]</span>   <span class="c1"># Actor隐藏层</span>
+    <span class="n">critic_hidden_dims</span> <span class="o">=</span> <span class="p">[</span><span class="mi">256</span><span class="p">,</span> <span class="mi">256</span><span class="p">,</span> <span class="mi">128</span><span class="p">]</span>  <span class="c1"># Critic隐藏层</span>
+
+    <span class="c1"># 激活函数</span>
+    <span class="n">activation</span> <span class="o">=</span> <span class="s1">&#39;elu&#39;</span>               <span class="c1"># &#39;elu&#39;, &#39;relu&#39;, &#39;tanh&#39;</span>
+</code></pre></div>
+
+<h3 id="43">4.3 训练运行器配置</h3>
+<div class="codehilite"><pre><span></span><code><span class="k">class</span> <span class="nc">runner</span><span class="p">:</span>
+<span class="w">    </span><span class="sd">&quot;&quot;&quot;训练运行器配置&quot;&quot;&quot;</span>
+
+    <span class="c1"># 算法选择</span>
+    <span class="n">algorithm_class_name</span> <span class="o">=</span> <span class="s1">&#39;PPO&#39;</span>     <span class="c1"># 算法类名</span>
+
+    <span class="c1"># 数据收集</span>
+    <span class="n">num_steps_per_env</span> <span class="o">=</span> <span class="mi">24</span>           <span class="c1"># 每环境收集步数</span>
+
+    <span class="c1"># 训练参数</span>
+    <span class="n">max_iterations</span> <span class="o">=</span> <span class="mi">10000</span>            <span class="c1"># 最大迭代次数</span>
+
+    <span class="c1"># 保存和日志</span>
+    <span class="n">save_interval</span> <span class="o">=</span> <span class="mi">50</span>                <span class="c1"># 模型保存间隔</span>
+    <span class="n">experiment_name</span> <span class="o">=</span> <span class="s1">&#39;legged_robot&#39;</span>  <span class="c1"># 实验名称</span>
+    <span class="n">run_name</span> <span class="o">=</span> <span class="s1">&#39;&#39;</span>                     <span class="c1"># 运行名称</span>
+
+    <span class="c1"># 设备</span>
+    <span class="n">device</span> <span class="o">=</span> <span class="s1">&#39;cuda:0&#39;</span>                 <span class="c1"># 训练设备</span>
+
+    <span class="c1"># 恢复训练</span>
+    <span class="n">resume</span> <span class="o">=</span> <span class="kc">False</span>                    <span class="c1"># 是否恢复训练</span>
+    <span class="n">load_run</span> <span class="o">=</span> <span class="o">-</span><span class="mi">1</span>                     <span class="c1"># 加载的运行ID</span>
+    <span class="n">checkpoint</span> <span class="o">=</span> <span class="o">-</span><span class="mi">1</span>                   <span class="c1"># checkpoint编号</span>
+</code></pre></div>
+
+<h2 id="5-sim">5. 仿真参数配置 (sim)</h2>
+<div class="codehilite"><pre><span></span><code><span class="k">class</span> <span class="nc">sim</span><span class="p">:</span>
+<span class="w">    </span><span class="sd">&quot;&quot;&quot;物理仿真参数&quot;&quot;&quot;</span>
+
+    <span class="c1"># 时间步</span>
+    <span class="n">dt</span> <span class="o">=</span> <span class="mf">0.005</span>                       <span class="c1"># 仿真时间步(秒)</span>
+    <span class="n">substeps</span> <span class="o">=</span> <span class="mi">1</span>                     <span class="c1"># 子步数</span>
+
+    <span class="c1"># 物理引擎</span>
+    <span class="n">gravity</span> <span class="o">=</span> <span class="p">[</span><span class="mf">0.0</span><span class="p">,</span> <span class="mf">0.0</span><span class="p">,</span> <span class="o">-</span><span class="mf">9.81</span><span class="p">]</span>      <span class="c1"># 重力加速度</span>
+
+    <span class="c1"># PhysX参数</span>
+    <span class="k">class</span> <span class="nc">physx</span><span class="p">:</span>
+        <span class="n">use_gpu</span> <span class="o">=</span> <span class="kc">True</span>               <span class="c1"># 使用GPU加速</span>
+        <span class="n">solver_type</span> <span class="o">=</span> <span class="mi">1</span>              <span class="c1"># 求解器类型</span>
+        <span class="n">num_position_iterations</span> <span class="o">=</span> <span class="mi">4</span>  <span class="c1"># 位置迭代次数</span>
+        <span class="n">num_velocity_iterations</span> <span class="o">=</span> <span class="mi">1</span>  <span class="c1"># 速度迭代次数</span>
+
+        <span class="c1"># 接触参数</span>
+        <span class="n">contact_offset</span> <span class="o">=</span> <span class="mf">0.01</span>        <span class="c1"># 接触偏移</span>
+        <span class="n">rest_offset</span> <span class="o">=</span> <span class="mf">0.0</span>            <span class="c1"># 静止偏移</span>
+        <span class="n">bounce_threshold_velocity</span> <span class="o">=</span> <span class="mf">0.2</span>  <span class="c1"># 弹跳阈值</span>
+
+        <span class="c1"># 摩擦模型</span>
+        <span class="n">friction_offset_threshold</span> <span class="o">=</span> <span class="mf">0.01</span>
+        <span class="n">friction_correlation_distance</span> <span class="o">=</span> <span class="mf">0.025</span>
+</code></pre></div>
+
+<h2 id="6">6. 配置继承和覆盖</h2>
+<h3 id="61-g1">6.1 继承示例 (G1配置)</h3>
+<div class="codehilite"><pre><span></span><code><span class="k">class</span> <span class="nc">G1RoughCfg</span><span class="p">(</span><span class="n">LeggedRobotCfg</span><span class="p">):</span>
+<span class="w">    </span><span class="sd">&quot;&quot;&quot;G1机器人专用配置&quot;&quot;&quot;</span>
+
+    <span class="k">class</span> <span class="nc">env</span><span class="p">(</span><span class="n">LeggedRobotCfg</span><span class="o">.</span><span class="n">env</span><span class="p">):</span>
+        <span class="c1"># 覆盖基类参数</span>
+        <span class="n">num_observations</span> <span class="o">=</span> <span class="mi">45</span>
+        <span class="n">num_actions</span> <span class="o">=</span> <span class="mi">12</span>
+
+    <span class="k">class</span> <span class="nc">rewards</span><span class="p">(</span><span class="n">LeggedRobotCfg</span><span class="o">.</span><span class="n">rewards</span><span class="p">):</span>
+        <span class="k">class</span> <span class="nc">scales</span><span class="p">(</span><span class="n">LeggedRobotCfg</span><span class="o">.</span><span class="n">rewards</span><span class="o">.</span><span class="n">scales</span><span class="p">):</span>
+            <span class="c1"># 调整G1专用奖励权重</span>
+            <span class="n">lin_vel_xy</span> <span class="o">=</span> <span class="mf">2.0</span>         <span class="c1"># 增加速度跟踪权重</span>
+            <span class="n">feet_contact</span> <span class="o">=</span> <span class="mf">0.5</span>       <span class="c1"># 添加接触奖励</span>
+
+    <span class="k">class</span> <span class="nc">control</span><span class="p">(</span><span class="n">LeggedRobotCfg</span><span class="o">.</span><span class="n">control</span><span class="p">):</span>
+        <span class="c1"># G1专用控制参数</span>
+        <span class="n">stiffness</span> <span class="o">=</span> <span class="p">{</span><span class="s1">&#39;joint&#39;</span><span class="p">:</span> <span class="mf">50.0</span><span class="p">}</span>
+        <span class="n">damping</span> <span class="o">=</span> <span class="p">{</span><span class="s1">&#39;joint&#39;</span><span class="p">:</span> <span class="mf">1.0</span><span class="p">}</span>
+</code></pre></div>
+
+<h3 id="62">6.2 配置优先级</h3>
+<div class="codehilite"><pre><span></span><code>配置优先级 (从高到低)
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+1. 命令行参数 (最高优先级)
+   python train.py --num_envs=2048
+
+2. 机器人专用配置
+   class G1RoughCfg(LeggedRobotCfg)
+
+3. 基类默认配置
+   class LeggedRobotCfg
+</code></pre></div>
+
+<h2 id="7">7. 配置使用示例</h2>
+<h3 id="71">7.1 访问配置</h3>
+<div class="codehilite"><pre><span></span><code><span class="c1"># 在环境中访问配置</span>
+<span class="k">class</span> <span class="nc">LeggedRobot</span><span class="p">(</span><span class="n">BaseTask</span><span class="p">):</span>
+    <span class="k">def</span> <span class="fm">__init__</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">cfg</span><span class="p">,</span> <span class="o">...</span><span class="p">):</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">cfg</span> <span class="o">=</span> <span class="n">cfg</span>
+
+        <span class="c1"># 访问配置参数</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">num_envs</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">cfg</span><span class="o">.</span><span class="n">env</span><span class="o">.</span><span class="n">num_envs</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">max_episode_length</span> <span class="o">=</span> <span class="nb">int</span><span class="p">(</span>
+            <span class="bp">self</span><span class="o">.</span><span class="n">cfg</span><span class="o">.</span><span class="n">env</span><span class="o">.</span><span class="n">episode_length_s</span> <span class="o">/</span> <span class="bp">self</span><span class="o">.</span><span class="n">cfg</span><span class="o">.</span><span class="n">sim</span><span class="o">.</span><span class="n">dt</span>
+        <span class="p">)</span>
+
+        <span class="c1"># 使用奖励权重</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">reward_scales</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">cfg</span><span class="o">.</span><span class="n">rewards</span><span class="o">.</span><span class="n">scales</span>
+</code></pre></div>
+
+<h3 id="72">7.2 动态修改配置</h3>
+<div class="codehilite"><pre><span></span><code><span class="c1"># 在训练脚本中修改配置</span>
+<span class="k">def</span> <span class="nf">update_cfg_from_args</span><span class="p">(</span><span class="n">cfg</span><span class="p">,</span> <span class="n">args</span><span class="p">):</span>
+    <span class="k">if</span> <span class="n">args</span><span class="o">.</span><span class="n">num_envs</span><span class="p">:</span>
+        <span class="n">cfg</span><span class="o">.</span><span class="n">env</span><span class="o">.</span><span class="n">num_envs</span> <span class="o">=</span> <span class="n">args</span><span class="o">.</span><span class="n">num_envs</span>
+
+    <span class="k">if</span> <span class="n">args</span><span class="o">.</span><span class="n">headless</span><span class="p">:</span>
+        <span class="n">cfg</span><span class="o">.</span><span class="n">viewer</span><span class="o">.</span><span class="n">enable</span> <span class="o">=</span> <span class="kc">False</span>
+
+    <span class="k">return</span> <span class="n">cfg</span>
+</code></pre></div>
+
+<h2 id="8">8. 配置最佳实践</h2>
+<h3 id="81">8.1 性能调优</h3>
+<div class="codehilite"><pre><span></span><code><span class="c1"># 大规模训练配置</span>
+<span class="n">cfg</span><span class="o">.</span><span class="n">env</span><span class="o">.</span><span class="n">num_envs</span> <span class="o">=</span> <span class="mi">4096</span>              <span class="c1"># 最大化并行</span>
+<span class="n">cfg</span><span class="o">.</span><span class="n">sim</span><span class="o">.</span><span class="n">physx</span><span class="o">.</span><span class="n">use_gpu</span> <span class="o">=</span> <span class="kc">True</span>         <span class="c1"># GPU加速</span>
+<span class="n">cfg</span><span class="o">.</span><span class="n">viewer</span><span class="o">.</span><span class="n">enable</span> <span class="o">=</span> <span class="kc">False</span>            <span class="c1"># 关闭渲染</span>
+</code></pre></div>
+
+<h3 id="82">8.2 稳定性调优</h3>
+<div class="codehilite"><pre><span></span><code><span class="c1"># 提高训练稳定性</span>
+<span class="n">cfg</span><span class="o">.</span><span class="n">rewards</span><span class="o">.</span><span class="n">scales</span><span class="o">.</span><span class="n">action_rate</span> <span class="o">=</span> <span class="o">-</span><span class="mf">0.1</span>  <span class="c1"># 增加平滑惩罚</span>
+<span class="n">cfg</span><span class="o">.</span><span class="n">control</span><span class="o">.</span><span class="n">action_scale</span> <span class="o">=</span> <span class="mf">0.3</span>         <span class="c1"># 减小动作幅度</span>
+<span class="n">cfg</span><span class="o">.</span><span class="n">algorithm</span><span class="o">.</span><span class="n">clip_param</span> <span class="o">=</span> <span class="mf">0.1</span>         <span class="c1"># 减小PPO裁剪</span>
+</code></pre></div>
+
+<h3 id="83">8.3 泛化性调优</h3>
+<div class="codehilite"><pre><span></span><code><span class="c1"># 提高泛化能力</span>
+<span class="n">cfg</span><span class="o">.</span><span class="n">domain_rand</span><span class="o">.</span><span class="n">randomize_friction</span> <span class="o">=</span> <span class="kc">True</span>
+<span class="n">cfg</span><span class="o">.</span><span class="n">domain_rand</span><span class="o">.</span><span class="n">push_robots</span> <span class="o">=</span> <span class="kc">True</span>
+<span class="n">cfg</span><span class="o">.</span><span class="n">noise</span><span class="o">.</span><span class="n">add_noise</span> <span class="o">=</span> <span class="kc">True</span>
+<span class="n">cfg</span><span class="o">.</span><span class="n">terrain</span><span class="o">.</span><span class="n">curriculum</span> <span class="o">=</span> <span class="kc">True</span>
+</code></pre></div>
+
+<h2 id="9">9. 总结</h2>
+<p>配置系统是整个项目的控制中心，它：</p>
+<ol>
+<li><strong>高度模块化</strong> - 通过嵌套类组织配置</li>
+<li><strong>支持继承</strong> - 方便创建机器人专用配置</li>
+<li><strong>类型安全</strong> - 使用Python类提供IDE支持</li>
+<li><strong>易于扩展</strong> - 添加新参数只需修改类定义</li>
+<li><strong>分层管理</strong> - 清晰的配置优先级</li>
+</ol>
+<p>这种配置设计使得实验管理变得非常方便，可以快速调整参数进行对比实验。</p>
+            </article>
+            
+            <nav class="page-nav"><a href="02_train.html" class="nav-link prev">← Train.py 训练脚本详细分析</a><a href="04_deploy_real.html" class="nav-link next">Deploy_real.py 实物部署脚本详细分析 →</a></nav>
+        </main>
+    </div>
+</body>
+</html>
